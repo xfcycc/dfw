@@ -1,4 +1,4 @@
-import type { EconomySettings, ItemKind, MapSize, Tile } from './types.js';
+import type { EconomySettings, ItemKind, MapSize, PublicRoomState, Tile } from './types.js';
 import regionDefaults from '../../backend/src/main/resources/game-rules/map-regions.json' with { type: 'json' };
 import economyDefaults from '../../backend/src/main/resources/game-rules/economy.json' with { type: 'json' };
 
@@ -253,6 +253,12 @@ export function connectedRentPercent(board: readonly Tile[], tile: Tile): number
 export function rentFor(tile: Tile, economy?: EconomySettings | null, board: readonly Tile[] = [], multiplier = 1, cityRentPercent = 0): number {
   const amount = tile.mortgaged || isKamui(tile) || !!tile.zeroCasterId ? 0 : concertRent(baseRentFor(tile.petalCasterId && tile.petalOwnerId === tile.ownerId ? { ...tile, level: Math.max(0, tile.level - 1) } : tile,economy), tile.concertStacks ?? 0);
   return Number(BigInt(amount) * BigInt(multiplier) * BigInt(100 + (tile.permanentRentPercent ?? 0) + connectedRentPercent(board, tile) + cityRentPercent) / 100n);
+}
+/** 输入地产和房间快照，返回普通落点的当前租金预估，不含付款人专属修正。 */
+export function landingRentFor(tile: Tile, room: PublicRoomState): number {
+  const owner = room.players.find(player => player.id === tile.ownerId);
+  if (tile.treasure || (owner?.jailed && owner.skipTurns > 0)) return 0;
+  return rentFor(tile, room.economy, room.board, 1, room.cityRentPercent);
 }
 /** 输入地产，返回是否处于神威冻结中。 */
 export function isKamui(tile: Tile): boolean { return !!tile.kamuiCasterId && (tile.kamuiTurns ?? 0) > 0; }

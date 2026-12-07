@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { mortgageValue, redeemCost, rentFor, sellBuildingValue, landValue, isKamui, hasPropertyEffects } from '../../shared/rules';
+import { mortgageValue, redeemCost, sellBuildingValue, landValue, isKamui, hasPropertyEffects } from '../../shared/rules';
 import { useGameStore } from '../stores/game';
 import PropertyEffects from './PropertyEffects.vue';
 import PropertyArt from './PropertyArt.vue';
-import PropertyGrade from './PropertyGrade.vue';
+import PropertyMetrics from './PropertyMetrics.vue';
 const game = useGameStore();
 const owned = computed(() => game.room?.board.filter(tile => tile.ownerId === game.me?.id) ?? []);
 const allowed = computed(() => (!game.room?.activity || game.room.activity.stage === 'payment') && game.canAct && game.canDecide && !game.room?.tradePending && game.room?.pending?.type !== 'choice' && (!payment.value || game.room?.pending?.defenseResolved));
@@ -14,10 +14,10 @@ const payment = computed(() => game.room?.pending?.type === 'rent' || game.room?
   <p v-if="payment" class="asset-payment-note">变现后请确认支付；玩家债务可协商结清，支持少量现金或0元。</p>
   <p v-if="game.me?.jailed && game.me.skipTurns > 0" class="notice warning">服刑期间全部地产暂停收租，出狱后恢复；其他小游戏正常参与。</p>
   <div v-if="!owned.length" class="asset-empty">暂无地产，停在无主地块时可购买。</div>
-  <div class="asset-portfolio">
+  <div v-if="game.room" class="asset-portfolio">
     <article v-for="tile in owned" :key="tile.id" class="portfolio-card">
-      <div class="portfolio-heading"><PropertyArt :level="tile.level" :series="tile.buildingSeries" :mortgaged="tile.mortgaged" /><div><strong>{{ tile.name }}{{ hasPropertyEffects(tile) ? ' ✦' : '' }}</strong><PropertyGrade :level="tile.level" /><small>{{ tile.id }} 号地块</small></div><span class="portfolio-status" :class="{ mortgaged: tile.mortgaged }">{{ tile.mortgaged ? '已抵押' : '持有中' }}</span></div>
-      <dl class="portfolio-metrics"><div><dt>地价</dt><dd>¥{{ tile.price.toLocaleString() }}</dd></div><div><dt>{{ tile.mortgaged ? '赎回费用' : '当前租金' }}</dt><dd>¥{{ (tile.mortgaged ? redeemCost(tile) : game.me?.jailed && game.me.skipTurns > 0 ? 0 : rentFor(tile, game.room?.economy, game.room?.board, 1, game.room?.cityRentPercent)).toLocaleString() }}</dd></div></dl>
+      <div class="portfolio-heading"><PropertyArt :level="tile.level" :series="tile.buildingSeries" :mortgaged="tile.mortgaged" /><div><strong>{{ tile.name }}{{ hasPropertyEffects(tile, game.room.constructionEffects) ? ' ✦' : '' }}</strong><small>{{ tile.id }} 号地块</small></div><span class="portfolio-status" :class="{ mortgaged: tile.mortgaged }">{{ tile.mortgaged ? '已抵押' : '持有中' }}</span></div>
+      <PropertyMetrics :tile="tile" :room="game.room" />
       <PropertyEffects :tile="tile" :economy="game.room?.economy" />
       <div class="portfolio-actions">
         <button v-if="tile.level > 0" class="button small secondary" :disabled="!allowed || isKamui(tile) || tile.mortgaged" @click="game.act({ type: 'sellBuilding', tileId: tile.id })">卖一级房 +{{ sellBuildingValue(tile, game.room?.economy) }}</button>

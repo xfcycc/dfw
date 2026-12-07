@@ -6,7 +6,7 @@ import { imageUrl } from '../image-assets';
 import { computed, nextTick, onBeforeUnmount, provide, ref, shallowRef, watch } from 'vue';
 import { mapTargetKey, type MapTargetRequest } from '../composables/useMapTarget';
 import { useRoute } from 'vue-router';
-import { isKamui, hasPropertyEffects, baseRentFor, connectedRentPercent, ITEMS, mapLength, MAP_SIZES, mortgageValue, propertyLiquidationValue, redeemCost, rentFor, ruleMoney, startCards } from '../../shared/rules';
+import { isKamui, hasPropertyEffects, baseRentFor, connectedRentPercent, ITEMS, landingRentFor, mapLength, MAP_SIZES, mortgageValue, propertyLiquidationValue, redeemCost, rentFor, ruleMoney, startCards } from '../../shared/rules';
 import { BOT_DIFFICULTY_LABELS, type BotDifficulty, type Card, type ChatReference, type MapSize, type Tile } from '../../shared/types';
 import { readSession, useGameStore } from '../stores/game';
 import { useTurnSound } from '../composables/useTurnSound';
@@ -821,7 +821,7 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
       </form>
     </Modal>
     <Modal panel-class="modern-modal" v-if="modal === 'bankruptcy' && payment && !spectator" title="结束偿债并清算" @close="modal = null"><p>待支付 ¥{{ payment.amount.toLocaleString() }}，现金加银行可变现资产 ¥{{ liquidationValue.toLocaleString() }}。</p><p class="notice warning">确认后全部地产归还银行，你退出本局竞争。<PlayerText :text="payment.creditorId ? `银行变现所得用于向 ${creditorName} 偿债。` : '剩余现金用于向银行偿债。'" /></p><div class="button-row"><button class="button secondary" @click="modal = null">继续筹款协商</button><button class="button danger" :disabled="!canLiquidate" @click="game.act({ type: 'declareBankruptcy' }).then(ok => { if (ok) modal = null; })">确认清算并退出竞争</button></div></Modal>
-    <Modal panel-class="modern-modal tile-detail-modal" v-if="liveSelectedTile" :title="`${liveSelectedTile.name}${hasPropertyEffects(liveSelectedTile, game.room?.constructionEffects) ? ' ✦' : ''}`" @close="selectedTile = null">
+    <Modal panel-class="modern-modal tile-detail-modal" v-if="liveSelectedTile && game.room" :title="`${liveSelectedTile.name}${hasPropertyEffects(liveSelectedTile, game.room.constructionEffects) ? ' ✦' : ''}`" @close="selectedTile = null">
       <div class="tile-detail tile-detail-card">
         <div class="tile-detail-hero" :class="`district-${liveSelectedTile.district}`">
           <PropertyArt v-if="liveSelectedTile.type === 'property'" class="tile-detail-art" :level="liveSelectedTile.level" :series="liveSelectedTile.buildingSeries" :mortgaged="liveSelectedTile.mortgaged" />
@@ -843,7 +843,7 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
           </div>
           <dl class="tile-detail-metrics">
             <div><dt>地产价格</dt><dd>¥{{ liveSelectedTile.price.toLocaleString() }}</dd></div>
-            <div><dt>当前路费</dt><dd>{{ selectedTileOwner?.jailed && selectedTileOwner.skipTurns > 0 ? '¥0 · 房东服刑中' : `¥${rentFor(liveSelectedTile, game.room?.economy, game.room?.board, 1, game.room?.cityRentPercent).toLocaleString()}` }}</dd></div>
+            <div><dt>当前路费</dt><dd>¥{{ landingRentFor(liveSelectedTile, game.room).toLocaleString() }}<template v-if="selectedTileOwner?.jailed && selectedTileOwner.skipTurns > 0"> · 房东服刑中</template></dd></div>
           </dl>
           <dl class="tile-detail-facts">
             <div v-if="liveSelectedTile.permanentRentPercent"><dt>永久租金加成</dt><dd>+{{ liveSelectedTile.permanentRentPercent }}%</dd></div>

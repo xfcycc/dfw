@@ -136,6 +136,7 @@ async function submit(): Promise<void> {
 <style scoped>
 .trade-identity .character-pawn { width: 30px; height: 30px; border-radius: 9px; }
 .trade-cash-actions { margin-top: 8px; }
+.trade-cash-actions > button { touch-action: manipulation; }
 .trade-actions { justify-content: flex-end; flex-wrap: wrap; }
 .trade-actions > .button { flex: 0 1 auto; width: auto; max-width: 100%; }
 </style>

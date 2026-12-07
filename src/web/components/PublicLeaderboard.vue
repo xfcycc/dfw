@@ -57,7 +57,7 @@ function selectProperty(tile: Tile): void {
   </section>
   <Modal v-if="propertyStanding" panel-class="modern-modal player-properties-modal" :title="`${propertyStanding.player.name} 的地产`" @close="propertyPlayerId = null">
     <p class="muted">{{ propertyStanding.tiles.length }} 处地产<span v-if="propertyStanding.mortgaged"> · {{ propertyStanding.mortgaged }} 处抵押</span></p>
-    <div v-if="propertyStanding.tiles.length" class="ranking-tile-list"><PropertyTile v-for="tile in propertyStanding.tiles" :key="tile.id" :tile="tile" @select="selectProperty" /></div>
+    <div v-if="propertyStanding.tiles.length" class="ranking-tile-list"><PropertyTile v-for="tile in propertyStanding.tiles" :key="tile.id" :tile="tile" :room="room" @select="selectProperty" /></div>
     <p v-else class="muted">暂无地产</p>
   </Modal>
 </template>

@@ -345,12 +345,13 @@ public final class BotPlanner {
     /** 输入本人收到的报价，先判断是否应守住地产，再使用与主动报价相同的评分决定是否接受。 */
     private boolean acceptTrade(Trade t) { return canGiveLand(t) && tradeScore(t, me) >= tradeMargin(t, me); }
 
-    /** 输入完整报价，判断噩梦档能否让出地产；资金健康时守地，交易能免于当前清算时允许破例。 */
+    /** 输入完整报价，判断噩梦档能否让出地产；只有换回地产才继续评估。 */
     private boolean canGiveLand(Trade t) {
         if (!nightmare) return true;
         boolean from = me.id.equals(t.fromId);
         List<Integer> give = from ? t.giveTiles : t.wantTiles, want = from ? t.wantTiles : t.giveTiles;
         if (give.isEmpty()) return true;
+        if (want.isEmpty()) return false;
         if (salePreventsLiquidation(t, give, want)) return true;
 
         String buyer = from ? t.toId : t.fromId;
@@ -458,6 +459,7 @@ public final class BotPlanner {
 
     /** 输入报价及综合收益，只为补现金缺口、改善连片或收入、明显高收益的机会主动交易。 */
     private boolean tradeMotive(Trade t, double gain) {
+        if (nightmare) return clusterValue(me, t) > clusterValue(me, null);
         double shortage = Math.max(0, paymentNeed(me) - me.cash);
         if (shortage > 0 && cashChange(t, me) + t.debtCredit > 0) return true;
         if (clusterValue(me, t) - clusterValue(me, null) >= startIncome() * .08) return true;

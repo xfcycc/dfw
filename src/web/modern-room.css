@@ -260,7 +260,7 @@
 .modern-room .ranking-status span { background: #f0ece1; color: #786b55; padding: 4px 8px; border: 1px solid #ddd4c2; border-radius: 8px; font-size: 13px; font-weight: 700; line-height: 1.4; }
 .modern-room .ranking-status .buff { background: #edf5df; border-color: #c5d6ac; color: #617b45; }
 .modern-room .ranking-status .debuff { background: #fbeadd; border-color: #e4bfaa; color: #9b6248; }
-.player-properties-modal .ranking-tile-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 104px), 1fr)); align-items: start; gap: 10px; margin-top: 10px; padding-bottom: 4px; }
+.player-properties-modal .ranking-tile-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); align-items: start; gap: 10px; margin-top: 10px; padding-bottom: 4px; }
 .modern-room .dashboard-workbench { display: flex; flex-direction: column; flex-shrink: 0; gap: 10px; overflow: visible; padding: 12px; }
 .modern-room .turn-wallet { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; min-width: 0; margin: 0 0 0 auto; padding-left: 16px; border-left: 1px solid #e9cfc1; font-variant-numeric: tabular-nums; }
 .modern-room .turn-display > .settlement-entry ~ .turn-wallet { margin-left: 0; }
@@ -283,9 +283,6 @@
 .modern-room .portfolio-heading small { display: block; color: #98a591; font-size: 9px; margin-top: 3px; }
 .modern-room .portfolio-status { margin-left: auto; flex-shrink: 0; color: #8fa180; font-size: 8px; padding: 3px 5px; border-radius: 4px; background: #eff4e9; }
 .modern-room .portfolio-status.mortgaged { background: #f6f0e6; color: #b29b6c; }
-.modern-room .portfolio-metrics { display: flex; justify-content: space-between; margin: 12px 0; gap: 12px; }
-.modern-room .portfolio-metrics dt { color: #98a591; font-size: 9px; }
-.modern-room .portfolio-metrics dd { margin: 4px 0 0; color: #4c654a; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .modern-room .portfolio-actions { display: flex; gap: 5px; flex-wrap: wrap; }
 .modern-room .portfolio-actions .button { flex: 1; padding: 5px 6px; font-size: 9px; min-height: 28px; white-space: nowrap; }
 .modern-room .asset-guidance { margin-top: 14px; color: #99a791; font-size: 10px; }
@@ -496,14 +493,11 @@
 .assets-modal .portfolio-card { padding: 16px; border: 1px solid #e4ecdf; border-radius: 12px; background: #fafcf7; }
 .assets-modal .portfolio-heading { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 14px; text-align: center; }
 .assets-modal .portfolio-heading strong { display: block; margin-bottom: 8px; color: #526a45; font-size: 18px; font-weight: 800; overflow-wrap: anywhere; }
-.assets-modal .portfolio-heading .property-grade { font-size: 13px; }
 .assets-modal .portfolio-heading small { display: block; margin-top: 6px; color: #78886a; font-size: 12px; }
 .assets-modal .portfolio-status { position: absolute; top: 0; right: 0; padding: 4px 8px; border-radius: 8px; background: #edf5df; color: #647d4e; font-size: 12px; font-weight: 700; }
 .assets-modal .portfolio-status.mortgaged { background: #fbeadd; color: #9b6248; }
 .assets-modal .portfolio-heading .property-art { width: 100px; height: 100px; }
-.assets-modal .portfolio-metrics { display: flex; justify-content: space-between; margin: 18px 0; }
-.assets-modal .portfolio-metrics dt { color: #78886a; font-size: 13px; }
-.assets-modal .portfolio-metrics dd { margin: 6px 0 0; color: #526a45; font-size: 19px; font-weight: 800; }
+.assets-modal .portfolio-card > .property-metrics { margin: 14px 0; }
 .assets-modal .portfolio-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .modal.assets-modal .portfolio-actions .button.small { flex: 1; font-size: 13px; padding: 8px; }
 .assets-modal .asset-guidance { margin-top: 18px; color: #78886a; font-size: 14px; }
