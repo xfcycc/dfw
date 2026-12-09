@@ -97,6 +97,7 @@ public final class BotPlanner {
         if (state.activity != null && !state.activity.stage.equals("payment")) return activity(conservative);
         if (state.pending != null && !state.pending.playerId.equals(me.id)) return null;
         if (state.pending == null && !state.turnOrder.get(state.turnIndex).equals(me.id)) return null;
+        if (state.pending == null && state.activity == null && opponentOwnsAllLand()) return action("surrender");
         if (state.pending != null && Set.of("rent", "debt").contains(state.pending.type)) return payment(offered, conservative);
         if (Set.of("buy", "upgrade").contains(state.phase)) {
             if (conservative) return action("pass");
@@ -114,6 +115,15 @@ public final class BotPlanner {
             if (redeem != null) return tileAction("redeem", redeem.id);
         }
         return action(state.phase.equals("pre_roll") ? "roll" : "endTurn");
+    }
+
+    /** 读取当前局面，仅在场上唯一对手拥有棋盘全部地产时返回真。 */
+    private boolean opponentOwnsAllLand() {
+        List<PublicPlayerVo> opponents = state.players.stream().filter(p -> !p.bankrupt && !me.id.equals(p.id)).toList();
+        if (opponents.size() != 1) return false;
+        String opponentId = opponents.getFirst().id;
+        List<Tile> properties = state.board.stream().filter(t -> t.type.equals("property")).toList();
+        return !properties.isEmpty() && properties.stream().allMatch(t -> opponentId.equals(t.ownerId));
     }
 
     /** 输入保守标记，返回本人内容选择，包括可负担的开局保底地产。 */
