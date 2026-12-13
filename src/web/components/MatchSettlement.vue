@@ -5,10 +5,16 @@ import Modal from './Modal.vue';
 import CharacterPawn from './CharacterPawn.vue';
 import PlayerText from './PlayerText.vue';
 
-const props = defineProps<{ room: PublicRoomState; meId?: string; paused: boolean; canRestart: boolean; busy: boolean }>();
+const props = defineProps<{ room: PublicRoomState; town?: boolean; meId?: string; paused: boolean; canRestart: boolean; busy: boolean }>();
 const emit = defineEmits<{ opened: []; restart: [] }>();
 const open = ref(false);
 const selectedId = ref('');
+const report = ref<HTMLElement>();
+/** 输入公开玩家编号，切换战报。立体模式切换后回到该玩家的账单标题，避免停留在旧滚动位置。 */
+function showPlayer(id: string): void {
+  selectedId.value = id;
+  if (props.town) report.value?.parentElement?.scrollTo({ top: 0 });
+}
 const finished = computed(() => props.room.status === 'finished');
 const me = computed(() => props.room.players.find(p => p.id === props.meId));
 const available = computed(() => finished.value || !!me.value?.bankrupt);
@@ -48,8 +54,8 @@ watch([autoKey, () => props.paused], ([key, paused]) => {
 
 <template>
   <button v-if="available" type="button" class="button secondary small settlement-entry" :disabled="paused" @click="show">{{ finished ? '查看本局结算' : '查看我的结算' }}</button>
-  <Modal v-if="open && selected" panel-class="settlement-modal" :title="finished ? '本局人生账单' : '你的本局结算'" wide @close="open = false">
-    <article class="settlement-report" :class="{ 'is-winner': won }">
+  <Modal :mount-to="town ? '#town-stage' : undefined" v-if="open && selected" panel-class="settlement-modal" :title="finished ? '本局人生账单' : '你的本局结算'" wide @close="open = false">
+    <article ref="report" class="settlement-report" :class="{ 'is-winner': won }">
       <header class="settlement-hero">
         <span class="settlement-stamp" aria-hidden="true">{{ won ? '👑' : stats?.removed ? '🧳' : '🧾' }}</span>
         <p class="settlement-eyebrow">{{ won ? '城市财富赢家' : stats?.removed ? '提前离场 · 战绩留念' : '离场账单 · 下局再战' }}</p>
@@ -81,13 +87,13 @@ watch([autoKey, () => props.paused], ([key, paused]) => {
 
       <section v-if="finished" class="settlement-standings" aria-label="最终排名">
         <div class="settlement-section-title"><h4>全场战报</h4><span>点选玩家，查看人生账单</span></div>
-        <button v-for="p in standings" :key="p.id" type="button" class="settlement-standing" :class="{ selected: selectedId === p.id }" :aria-pressed="selectedId === p.id" @click="selectedId = p.id">
+        <button v-for="p in standings" :key="p.id" type="button" class="settlement-standing" :class="{ selected: selectedId === p.id }" :aria-pressed="selectedId === p.id" @click="showPlayer(p.id)">
           <b>{{ p.id === room.winnerId ? '👑' : rank(p) ?? '—' }}</b><CharacterPawn :avatar-id="p.avatarId" :color="p.color" /><span><strong><PlayerText :text="p.name" :players="room.players" />{{ p.id === meId ? '（我）' : '' }}</strong><small>{{ p.settlement?.title ?? (p.id === room.winnerId ? '本局赢家' : '已离场') }}</small></span><span class="settlement-standing-result">{{ p.id === room.winnerId ? '胜利' : p.settlement?.removed ? '被移出' : p.settlement ? '破产' : '已清算' }}</span>
         </button>
       </section>
       <footer class="button-row settlement-actions">
         <button type="button" class="button secondary" @click="open = false">{{ finished ? '收起战报' : '继续围观' }}</button>
-        <button v-if="finished && meId && selectedId !== meId" type="button" class="button secondary" @click="selectedId = meId">看看我的账单</button>
+        <button v-if="finished && meId && selectedId !== meId" type="button" class="button secondary" @click="showPlayer(meId)">{{ town ? '我的账单' : '看看我的账单' }}</button>
         <button v-if="finished && canRestart" type="button" class="button primary" :disabled="busy" @click="emit('restart')">再来一局</button>
       </footer>
     </article>

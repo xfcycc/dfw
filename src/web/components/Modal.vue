@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, nextTick, onMounted, ref, watch } from 'vue';
-const props = withDefaults(defineProps<{ title: string; wide?: boolean; panelClass?: string | string[]; closeDisabled?: boolean; open?: boolean; hideHeading?: boolean; mapPicking?: boolean }>(), { open: true });
+import type { TileAnchor } from '../town/camera';
+const props = withDefaults(defineProps<{ title: string; wide?: boolean; panelClass?: string | string[]; closeDisabled?: boolean; open?: boolean; hideHeading?: boolean; mapPicking?: boolean; mountTo?: string; anchor?: TileAnchor }>(), { open: true });
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLElement>();
 let previous: HTMLElement | null = null;
@@ -13,15 +14,56 @@ function keydown(event: KeyboardEvent): void {
   }
   if (!props.open || visibleDialogs.at(-1) !== dialog.value) return;
   if (event.key === 'Escape' && !props.closeDisabled) emit('close');
-  if (event.key !== 'Tab' || !dialog.value) return;
+  if (props.anchor || event.key !== 'Tab' || !dialog.value) return;
   const nodes = Array.from(dialog.value.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]'));
   if (!nodes.length) { event.preventDefault(); return; }
   const first = nodes[0]; const last = nodes.at(-1);
   if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
 }
+// 地图内的地契是非模态浮窗。沿用关闭逻辑，允许指针穿过空白区域直接选下一格。
+watch([dialog, () => props.anchor], ([panel, anchor], _, onCleanup) => {
+  const layer = panel?.parentElement;
+  if (!panel || !anchor || !layer) return;
+  /** 无入参，实测卡片尺寸，向点击点外侧展开以避开棋子，边缘处夹紧箭头，无返回值。 */
+  const place = () => {
+    const width = layer.clientWidth, height = layer.clientHeight;
+    const { x, y, subject } = anchor;
+    const dx = x - subject.x, dy = y - subject.y;
+    const gap = 24, edge = 10, room = gap + edge;
+    const right = Math.min(x, width - x) >= 258 + room && Math.abs(dx) > 2 ? dx > 0 : x < width / 2;
+    const available = (right ? width - x : x) - room;
+    panel.style.width = Math.min(352, width - edge * 2, Math.max(258, available)) + 'px';
+    const w = panel.offsetWidth, h = panel.offsetHeight;
+    const vertical = (Math.abs(dy) > Math.abs(dx) || (right ? dx < 0 : dx > 0))
+      && (dy > 0 ? height - y : y) >= h + room;
+    const left = Math.max(edge, Math.min(width - w - edge, vertical ? x - w / 2 : right ? x + gap : x - w - gap));
+    const top = Math.max(edge, Math.min(height - h - edge, !vertical ? y - h * .33 : dy > 0 ? y + gap : y - h - gap));
+    panel.style.left = left + 'px';
+    panel.style.top = top + 'px';
+    const tipX = vertical ? Math.max(left + 28, Math.min(left + w - 28, x)) : right ? left : left + w;
+    const tipY = !vertical ? Math.max(top + 28, Math.min(top + h - 28, y)) : dy > 0 ? top : top + h;
+    layer.style.setProperty('--tip-x', tipX + 'px');
+    layer.style.setProperty('--tip-y', tipY + 'px');
+    layer.style.setProperty('--point-x', x + 'px');
+    layer.style.setProperty('--point-y', y + 'px');
+  };
+  /** 输入指针或焦点事件，点击窗外、拖图及滚轮缩放时收起浮窗。 */
+  const outside = (event: Event) => { if (!panel.contains(event.target as Node)) emit('close'); };
+  place();
+  const size = new ResizeObserver(place);
+  size.observe(panel);
+  size.observe(layer);
+  const events = ['pointerdown', 'wheel', 'focusin'];
+  events.forEach(name => document.addEventListener(name, outside, { capture: true, passive: true }));
+  onCleanup(() => {
+    size.disconnect();
+    events.forEach(name => document.removeEventListener(name, outside, true));
+  });
+}, { flush: 'post' });
 /** 显示时获取焦点，收起时归还焦点；内容保留在组件内以便继续编辑。 */
 watch(() => props.open, async open => {
+  if (props.anchor && !document.activeElement?.matches(':focus-visible')) return;
   if (open) { previous = document.activeElement as HTMLElement; await nextTick(); if (props.open) dialog.value?.focus(); }
   else if (previous?.isConnected && (dialog.value?.contains(document.activeElement) || document.activeElement === document.body)) previous.focus();
 }, { immediate: true });
@@ -31,9 +73,10 @@ onMounted(() => { document.addEventListener('keydown', keydown); });
 onBeforeUnmount(() => { document.removeEventListener('keydown', keydown); if (previous?.isConnected && dialog.value?.contains(document.activeElement)) previous.focus(); });
 </script>
 <template>
-  <Teleport to="body" :disabled="mapPicking">
-    <div v-show="open" class="modal-backdrop" :class="{ 'map-picking-backdrop': mapPicking }" @click.self="!mapPicking && !closeDisabled && emit('close')">
-      <section ref="dialog" class="modal chibi-modal" :class="[{ wide }, panelClass]" :role="mapPicking ? 'region' : 'dialog'" :aria-modal="mapPicking ? undefined : true" :aria-label="title" tabindex="-1">
+  <!-- 交易、手牌等常驻窗口收起时保留内容，打开时再找当前棋盘，避免重建地图后仍挂在旧节点上。 -->
+  <Teleport :to="open && mountTo || 'body'" :disabled="mapPicking" :defer="open && !!mountTo">
+    <div v-show="open" class="modal-backdrop" :class="{ 'map-picking-backdrop': mapPicking, anchored: !!anchor, 'stage-dialog': mountTo && open && !anchor && !hideHeading, 'stage-presentation': mountTo && open && hideHeading }" @click.self="!mapPicking && !closeDisabled && emit('close')">
+      <section ref="dialog" class="modal chibi-modal" :class="[{ wide, 'near-point': !!anchor }, panelClass]" :role="mapPicking ? 'region' : 'dialog'" :aria-modal="mapPicking || anchor ? undefined : true" :aria-label="title" tabindex="-1">
         <div v-if="!hideHeading" class="modal-heading"><h2>{{ title }}</h2><button class="icon-button" :aria-label="mapPicking ? '返回列表选择' : '关闭弹窗'" :disabled="closeDisabled" @click="emit('close')">✕</button></div>
         <div class="modal-content"><slot /></div>
         <div v-if="$slots.footer" class="modal-footer"><slot name="footer" /></div>
@@ -44,7 +87,7 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', keydown); if (pr
 
 <style scoped>
 .modal-backdrop { padding: 24px; background: #52614980; backdrop-filter: blur(5px); }
-/* 卡牌演出与历史回看共用全屏外壳，复用焦点约束及关闭行为。 */
+/* 卡牌演出与历史回看共用外壳，复用焦点约束及关闭行为。 */
 .modal-backdrop:has(> .card-reveal-modal) { padding: 0; z-index: 200; background: #3b30294d; backdrop-filter: blur(12px) saturate(.8); -webkit-backdrop-filter: blur(12px) saturate(.8); }
 .modal.chibi-modal.card-reveal-modal { width: 100%; height: 100dvh; max-height: 100dvh; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .card-reveal-modal > .modal-content { flex: 1; position: relative; margin: 0; padding: 0; overflow: hidden; scrollbar-gutter: auto; }

@@ -9,7 +9,7 @@ import PlayerText from './PlayerText.vue';
 import ChatText from './ChatText.vue';
 import CardRecordText from './CardRecordText.vue';
 import Modal from './Modal.vue';
-const props = defineProps<{ archiveCode: string; gameId: string | null; compact?: boolean }>();
+const props = defineProps<{ archiveCode: string; gameId: string | null; mountTo?: string; compact?: boolean }>();
 const emit = defineEmits<{ tile: [id: number] }>();
 const entries = ref<HistoryEntry[]>([]);
 const nextCursor = ref<number | null>(null);
@@ -55,6 +55,14 @@ onBeforeUnmount(() => { ++generation; ++previewGeneration; });
     <p v-if="error" class="notice warning" role="alert">{{ error }}</p>
     <div class="history-entries"><article v-for="entry in entries" :key="entry.sequence" class="history-entry" :class="{ 'chat-record': entry.type === 'chat' }"><div><time>{{ new Date(entry.at).toLocaleString('zh-CN') }}</time><small v-if="entry.turnNumber">第 {{ entry.turnNumber }} 次行动<PlayerText v-if="entry.actorName" :text="` · ${entry.actorName}`" :players="[{ name: entry.actorName, color: '#416d55' }]" /></small><p><ChatText v-if="entry.type === 'chat'" :text="entry.text" :references="entry.references" :players="entry.mentions" :interactive="entry.gameId === gameId" @tile="emit('tile', $event)" /><CardRecordText v-else :references="entry.references" :interactive="entry.gameId === gameId" @tile="emit('tile', $event)" :actor-name="entry.actorName" :content="entry.content" :text="entry.text" :players="entry.mentions?.length ? entry.mentions : entry.actorName ? [{ name: entry.actorName, color: '#416d55' }] : undefined" /></p></div><button class="button ghost small" :disabled="previewLoading" @click="inspect(entry.snapshotId)">当时局面 ↗</button></article></div>
     <p v-if="loading" class="muted" role="status">正在读取历史…</p><p v-else-if="!entries.length && !error" class="muted">这个范围暂时没有记录。</p><button v-if="nextCursor !== null" class="button secondary" :disabled="loading" @click="load(true)">更早的事件 ↓</button>
-    <Modal panel-class="modern-modal history-snapshot-modal" v-if="preview" title="历史局面回顾" wide @close="preview = null"><p class="notice">{{ new Date(preview.at).toLocaleString('zh-CN') }} · 第 {{ preview.turnNumber }} 次行动 · {{ preview.label || '自动保存点' }}</p><Board v-if="preview.state" :room="preview.state" spectator @select="selectedTile = $event" /><p v-else class="muted">这个保存点没有可展示的棋盘，请查看公开记录。</p><p v-if="selectedTile" class="notice"><PlayerText :players="preview.state?.players" :text="`${selectedTile.name} · ${selectedTile.type === 'property' ? `${preview.state?.players.find(player => player.id === selectedTile?.ownerId)?.name ?? '待购入'} · ${selectedTile.level}级${selectedTile.mortgaged ? ' · 已抵押' : ''}` : '特殊地块'}${selectedTile.barrier ? ' · 路障' : ''}`" /></p><PropertyEffects v-if="selectedTile" :tile="selectedTile" :economy="preview.state?.economy" /></Modal>
+    <Modal :mount-to="mountTo" panel-class="modern-modal history-snapshot-modal" v-if="preview" title="历史局面回顾" wide @close="preview = null">
+      <p class="notice">{{ new Date(preview.at).toLocaleString('zh-CN') }} · 第 {{ preview.turnNumber }} 次行动 · {{ preview.label || '自动保存点' }}</p>
+      <Board v-if="preview.state" :town="!!mountTo" :room="preview.state" spectator @select="selectedTile = $event" />
+      <p v-else class="muted">这个保存点没有可展示的棋盘，请查看公开记录。</p>
+      <p v-if="selectedTile" class="notice">
+        <PlayerText :players="preview.state?.players" :text="`${selectedTile.name} · ${selectedTile.type === 'property' ? `${preview.state?.players.find(player => player.id === selectedTile?.ownerId)?.name ?? '待购入'} · ${selectedTile.level}级${selectedTile.mortgaged ? ' · 已抵押' : ''}` : '特殊地块'}${selectedTile.barrier ? ' · 路障' : ''}`" />
+      </p>
+      <PropertyEffects v-if="selectedTile" :tile="selectedTile" :economy="preview.state?.economy" />
+    </Modal>
   </div>
 </template>

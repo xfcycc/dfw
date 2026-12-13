@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { imageUrl } from '../image-assets';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { boardDimensions, connectedRentPercent, DISTRICTS, districtName, hasPropertyEffects, rentFor, ruleMoney, tileCoordinates as standardTileCoordinates } from '../../shared/rules';
+import { boardDimensions, connectedRentPercent, DISTRICTS, districtName, hasPropertyEffects, isKamui, landingRentFor, ruleMoney, tileCoordinates as standardTileCoordinates } from '../../shared/rules';
 import type { ActivityKind, PublicPlayer, PublicRoomState, Tile, Trade } from '../../shared/types';
 import City from './City.vue';
+import TownBoard from './TownBoard.vue';
+import { project, seatOnTile, streets, useTownCamera, type TileAnchor } from '../town/camera';
 import CharacterPawn from './CharacterPawn.vue';
 import DiceFace from './DiceFace.vue';
 import DesktopDiceThrow from './DesktopDiceThrow.vue';
 import HolidayDiceEffects from './HolidayDiceEffects.vue';
 import BoardEffectLayer from './BoardEffectLayer.vue';
 import LiveCardSpellLayer from './LiveCardSpellLayer.vue';
+import { boardEffectLabel, shieldHeld } from '../board-effect-presentation';
+import { seatName } from '../town/labels';
 import { cardSpellFor } from '../card-spell-presentation';
 import { fullCardSpellFor } from '../full-card-spells';
 import FullCardSpellLayer from './FullCardSpellLayer.vue';
@@ -22,10 +26,11 @@ import PropertyGrade from './PropertyGrade.vue';
 import PanelFrame from './PanelFrame.vue';
 import { activityArt } from '../activity-art';
 import { playSound } from '../audio';
+
 import '../activities.css';
 import { useGameEffects } from '../composables/useGameEffects';
-const props = defineProps<{ room: PublicRoomState; classicLayout?: boolean; dashboardTarget?: string; statusTarget?: string; diceTarget?: string; desktopDice?: boolean; spectator?: boolean; spectatorFollow?: boolean; compact?: boolean; bounded?: boolean; decision?: boolean; stretch?: boolean; meId?: string; incomingTrade?: Trade | null; targeting?: boolean; targetHint?: string; eligibleTiles?: number[]; selectedTarget?: number | null; selectedTargets?: number[]; live?: boolean; presentationEpoch?: number; paused?: boolean }>();
-const emit = defineEmits<{ select: [tile: Tile]; animating: [active: boolean]; settled: [id: string]; view: [mode: 'follow' | 'landscape'] }>();
+const props = defineProps<{ room: PublicRoomState; town?: boolean; opening?: boolean; inspect?: number; covered?: boolean; classicLayout?: boolean; dashboardTarget?: string; statusTarget?: string; diceTarget?: string; desktopDice?: boolean; spectator?: boolean; spectatorFollow?: boolean; compact?: boolean; bounded?: boolean; decision?: boolean; stretch?: boolean; meId?: string; incomingTrade?: Trade | null; targeting?: boolean; targetHint?: string; eligibleTiles?: number[]; selectedTarget?: number | null; selectedTargets?: number[]; live?: boolean; presentationEpoch?: number; paused?: boolean }>();
+const emit = defineEmits<{ unavailable: []; select: [tile: Tile, point?: TileAnchor]; animating: [active: boolean]; settled: [id: string]; view: [mode: 'follow' | 'landscape'] }>();
 const container = ref<HTMLElement>();
 const viewport = ref<HTMLElement>();
 const feedbackArea = ref<HTMLElement>();
@@ -37,13 +42,13 @@ const fullMap = ref(false);
 const referencedTile = ref<number | null>(null);
 const following = computed(() => !!props.spectator && !!props.spectatorFollow);
 const mobileOverview = computed(() => !!props.dashboardTarget && !props.spectator && !props.classicLayout);
-/** 无入参，判断是否使用移动端局部演出，返回玩家和观战共用的视口条件。 */
-function localEffects(): boolean { return !!(props.dashboardTarget || props.spectator) && window.matchMedia('(max-width:1100px), (max-height:579px), (pointer:coarse)').matches; }
-const { money, tiles: tileEffects, rolling, celebrating, motion, boardEffect, boardEffectKey, lightSpell, finishBoardEffect, animatedPosition, moving, landing, step, diceFace, diceResult, diceRollMs, moveStepMs } = useGameEffects(() => props.room, () => !!props.live, id => { emit('settled', id); }, () => props.meId, () => props.presentationEpoch ?? 0, () => !!props.desktopDice, () => !!props.paused, localEffects);
+/** 无入参，返回是否按平面小屏拆分目标。立体地图整条街只演一次，各目标同时使用实际投影。 */
+function localEffects(): boolean { return !props.town && !!(props.dashboardTarget || props.spectator) && window.matchMedia('(max-width:1100px), (max-height:579px), (pointer:coarse)').matches; }
+const { money, tiles: tileEffects, rolling, celebrating, motion, boardEffect, boardEffectKey, townAction, lightSpell, finishBoardEffect, animatedPosition, moving, landing, step, transfers, diceFace, diceResult, diceRollMs, townRoll, moveStepMs } = useGameEffects(() => props.room, () => !!props.live, id => { emit('settled', id); }, () => props.meId, () => props.presentationEpoch ?? 0, () => !!props.desktopDice, () => !!props.paused, () => props.town ? 'town' : localEffects() ? 'local' : 'flat');
 const localEffectCamera = computed(() => !!boardEffect.value && localEffects());
 const effectCamera = ref({ left: 0, top: 0 });
-const spellWidth = computed(() => localEffectCamera.value ? availableWidth.value : size.value * zoom.value);
-const spellHeight = computed(() => localEffectCamera.value ? availableViewportHeight.value : height.value * zoom.value);
+const spellWidth = computed(() => props.town ? townCamera.frame.value.width : localEffectCamera.value ? availableWidth.value : size.value * zoom.value);
+const spellHeight = computed(() => props.town ? townCamera.frame.value.height : localEffectCamera.value ? availableViewportHeight.value : height.value * zoom.value);
 /** 输入地块编号，将实际坐标转换到当前演出视窗，返回动画锚点。 */
 function spellPoint(id: number): { x: number; y: number } {
   const point = effectPoint(id);
@@ -52,7 +57,9 @@ function spellPoint(id: number): { x: number; y: number } {
 /** 输入玩家、格号及终点标记，返回演出视窗坐标，远处施术者从视窗边缘入场。 */
 function spellPlayerPoint(playerId: string, position: number, after = false): { x: number; y: number } {
   const point = effectPlayerPoint(playerId, position, after);
-  return localEffectCamera.value ? { x: Math.max(24, Math.min(spellWidth.value - 24, point.x - effectCamera.value.left)), y: Math.max(24, Math.min(spellHeight.value - 24, point.y - effectCamera.value.top)) } : point;
+  if (!props.town && !localEffectCamera.value) return point;
+  const { left, top } = localEffectCamera.value ? effectCamera.value : { left: 0, top: 0 };
+  return { x: Math.max(24, Math.min(spellWidth.value - 24, point.x - left)), y: Math.max(24, Math.min(spellHeight.value - 24, point.y - top)) };
 }
 let observer: ResizeObserver | undefined;
 let lastWidth = 0;
@@ -98,7 +105,7 @@ const tradeMarkers = computed(() => {
   if (props.spectator || !props.room.tradePending || !trade || trade.toId !== props.meId) return [];
   return [...trade.giveTiles.map(id => ({ id, gaining: true, label: '将收到' })), ...trade.wantTiles.map(id => ({ id, gaining: false, label: '将失去' }))];
 });
-const height = computed(() => { if (desktopSingleScreen.value && availableViewportHeight.value) return Math.max(1, availableViewportHeight.value - 2); if (props.spectator && props.compact && !following.value && !localEffectCamera.value && availableViewportHeight.value) return Math.max(1, availableViewportHeight.value - 10); const inset = props.compact ? 10 : 9; const gap = props.compact ? 4 : 3; return (size.value - inset * 2 + gap) / dimensions.value.columns * dimensions.value.rows + inset * 2 - gap; });
+const height = computed(() => { if (props.town) return townCamera.frame.value.height; if (desktopSingleScreen.value && availableViewportHeight.value) return Math.max(1, availableViewportHeight.value - 2); if (props.spectator && props.compact && !following.value && !localEffectCamera.value && availableViewportHeight.value) return Math.max(1, availableViewportHeight.value - 10); const inset = props.compact ? 10 : 9; const gap = props.compact ? 4 : 3; return (size.value - inset * 2 + gap) / dimensions.value.columns * dimensions.value.rows + inset * 2 - gap; });
 const current = computed(() => props.room.players.find(player => player.id === (props.room.status === 'finished' ? props.room.winnerId : props.room.turnOrder[props.room.turnIndex])));
 const openingStartTile = computed(() => {
   const me = props.room.players.find(player => player.id === props.meId);
@@ -106,17 +113,103 @@ const openingStartTile = computed(() => {
   if ((me.personalTurns ?? 0) === 0 || (me.personalTurns === 1 && current.value?.id === me.id && props.room.phase === 'pre_roll' && !props.room.motion)) return me.startPosition;
 });
 const diceFullscreen = computed(() => !!motion.value && diceResult.value !== null && !moving.value && !landing.value);
+// 只有实际投掷六面骰才切到岛心，其他数值保留原数字显示。
+const townDie = computed(() => props.town && diceFullscreen.value ? townRoll.value : null);
 const motionPlayer = computed(() => props.room.players.find(player => player.id === motion.value?.playerId));
 const followedPlayer = computed(() => motionPlayer.value ?? current.value);
+const townPoints = computed(() => streets(props.room.board.length));
+const townDescriptions = computed(() => props.town ? props.room.board.map(describeTile) : []);
+const townLocked = computed(() => !!boardEffect.value || !!lightSpell.value);
+// 多目标沿用服务端的整组结果。街道型效果优先看中段，分散目标保留第一个落点。
+const impactTiles = computed(() => boardEffect.value?.boardEffect?.beforeTiles.map(tile => tile.id) ?? []);
+const effectCaption = computed(() => {
+  if (!props.town) return;
+  const segment = boardEffect.value;
+  if (!segment?.boardEffect) return lightSpell.value?.card.name;
+  const effect = segment.boardEffect;
+  const label = cardSpellFor(segment)?.name ?? fullCardSpellFor(segment)?.name ?? segment.beforeEvent?.name ?? boardEffectLabel(effect.kind);
+  const ids = impactTiles.value;
+  if (townAction.value?.changed) {
+    const before = effect.beforeTiles[0], after = effect.afterTiles.find(t => t.id === before?.id);
+    if (ids.length > 1) {
+      let built = 0, damaged = 0, protectedCount = 0;
+      for (const a of effect.beforeTiles) {
+        const b = effect.afterTiles.find(t => t.id === a.id);
+        if (!b) continue;
+        if (b.level > a.level) built++;
+        if (b.level < a.level) damaged++;
+        if (shieldHeld(effect.kind, a, b)) protectedCount++;
+      }
+      const summary = [built && '升级 ' + built + ' 处', damaged && '降级 ' + damaged + ' 处',
+        protectedCount && '护盾抵挡 ' + protectedCount + ' 处'].filter(Boolean);
+      if (summary.length) return summary.join(' · ');
+    }
+    if (ids.length === 1 && after && before.level !== after.level) return props.room.board[before.id].name + ' · ' + before.level + ' 级 → ' + after.level + ' 级';
+    if (effect.paymentBefore != null && effect.paymentAfter != null) return '待付 ¥' + effect.paymentBefore.toLocaleString() + ' → ¥' + effect.paymentAfter.toLocaleString();
+    if (effect.kind === 'shieldBlock') return '护盾抵挡 · 建筑保留';
+    if (effect.kind === 'barrierHit' && before && after) {
+      if (before.barrier && !after.barrier) return '路障已消耗 · 停在' + props.room.board[before.id].name;
+      if ((before.meteorCharges ?? 0) > (after.meteorCharges ?? 0)) return '陨星截停 · 剩余 ' + (after.meteorCharges ?? 0) + ' 层';
+    }
+  }
+  if (ids.length > 3) return label + ' · 影响 ' + ids.length + ' 处地产';
+  if (ids.length > 1) return label + ' · ' + ids.join('、') + ' 号地块';
+  if (ids.length) return label + ' · ' + props.room.board[ids[0]].name;
+  const actors = props.room.players.filter(p => p.id !== segment.playerId && effect.playerIds?.includes(p.id));
+  if (actors.length === 1) {
+    const other = seatName(actors[0]);
+    const actor = motionPlayer.value && seatName(motionPlayer.value);
+    if (actor && effect.kind === 'steal') return label + ' · ' + other + ' → ' + actor;
+    if (actor && effect.kind === 'swap') return label + ' · ' + actor + ' ↔ ' + other;
+    return label + ' · ' + other;
+  }
+  if (effect.moves.length > 1) return label + ' · ' + effect.moves.length + ' 人移动';
+  return label;
+});
+const effectTarget = computed(() => {
+  // 收支轻提示没有移动目标，不能把镜头从付款人拉到收款人的地块。
+  const segment = boardEffect.value;
+  if (!segment) return;
+  const { boardEffect: effect, from } = segment;
+  if (!effect || effect.paymentBefore != null || townAction.value?.departing) return from;
+  if (props.town && effect.moves.length) {
+    return (effect.moves.find(move => move.playerId === segment.playerId) ?? effect.moves[0]).to;
+  }
+  if (props.town && impactTiles.value.length > 3) return impactTiles.value[Math.floor(impactTiles.value.length / 2)];
+  const playerId = (props.town && effect.playerIds?.find(id => id !== segment.playerId)) || effect.playerIds?.[0] || segment.playerId;
+  return effect.beforeTiles[0]?.id ?? effect.moves[0]?.to ?? props.room.players.find(player => player.id === playerId)?.position ?? from;
+});
+const teleport = computed(() => moving.value && transfers.value.includes(step.value));
+const actorPosition = computed(() => animatedPosition.value?.position ?? followedPlayer.value?.position ?? 0);
+const townCamera = useTownCamera(townPoints, actorPosition, following.value, effectTarget, teleport, townAction);
+watch(() => townCamera.frame.value.width, width => { if (props.town) size.value = width; });
+watch(() => props.town && props.targeting, active => townCamera.selectTarget(!!active, props.eligibleTiles), { immediate: true });
 const visitedTiles = computed(() => new Set(motion.value?.path.slice(0, step.value) ?? []));
-const movementLabel = computed(() => motion.value?.teleport ? `直接传送至 ${props.room.board[motion.value.path.at(-1) ?? motion.value.from]?.name ?? '目的地'}` : rolling.value ? '正在掷骰…' : landing.value ? `到达 ${props.room.board[animatedPosition.value?.position ?? 0]?.name ?? '目的地'}` : moving.value ? `正在移动 · ${step.value} / ${motion.value?.path.length ?? 0} 格` : diceResult.value !== null ? `掷出 ${diceResult.value} 点` : '准备移动…');
+const movementLabel = computed(() => {
+  const name = props.room.board[animatedPosition.value?.position ?? 0]?.name ?? '目的地';
+  if (rolling.value) return props.town && motion.value?.boardEffect?.kind === 'movement' ? '时间溯行 · 重新掷骰…' : '正在掷骰…';
+  if (landing.value) return '到达 ' + name;
+  if (moving.value) {
+    if (transfers.value.includes(step.value)) return '传送至 ' + name;
+    const walked = step.value - transfers.value.filter(index => index <= step.value).length;
+    const source = props.town && motion.value ? fullCardSpellFor(motion.value)?.name ?? motion.value.beforeEvent?.name : null;
+    return (source || '正在移动') + ' · ' + walked + ' / ' + ((motion.value?.path.length ?? 0) - transfers.value.length) + ' 格';
+  }
+  return diceResult.value !== null ? '掷出 ' + diceResult.value + ' 点' : '准备移动…';
+});
 const effectTiles = computed(() => new Set(boardEffect.value && (cardSpellFor(boardEffect.value) || fullCardSpellFor(boardEffect.value)) ? [] : boardEffect.value?.boardEffect?.beforeTiles.map(tile => tile.id) ?? []));
 const effectPlayers = computed(() => new Set(boardEffect.value?.boardEffect?.moves.map(move => move.playerId) ?? []));
-const effectTileSize = computed(() => (size.value - (props.compact ? 20 : 18)) / dimensions.value.columns * zoom.value);
-const spellTileSize = computed(() => Math.min(effectTileSize.value, (height.value - (props.compact ? 20 : 18)) / dimensions.value.rows * zoom.value));
-const lightSpellPoint = computed(() => { const light=lightSpell.value; return light ? effectPlayerPoint(light.playerId,props.room.players.find(p=>p.id===light.playerId)!.position) : {x:0,y:0}; });
+const effectTileSize = computed(() => props.town ? townCamera.view.value.scale : (size.value - (props.compact ? 20 : 18)) / dimensions.value.columns * zoom.value);
+const spellTileSize = computed(() => props.town ? Math.max(29, effectTileSize.value) : Math.min(effectTileSize.value, (height.value - (props.compact ? 20 : 18)) / dimensions.value.rows * zoom.value));
+const lightSpellPoint = computed(() => { const light=lightSpell.value; return light ? spellPlayerPoint(light.playerId,props.room.players.find(p=>p.id===light.playerId)!.position) : {x:0,y:0}; });
 // 金额轻提示读取实际公开参与者，既覆盖全员分红，也不把未获奖励的人补成目标。
-const lightSpellTargets = computed(() => { const light=lightSpell.value; if(!light)return []; const ids=light.effect?.playerIds; return (ids?.length?ids:[light.playerId]).map(id=>({id,...effectPlayerPoint(id,props.room.players.find(player=>player.id===id)!.position)})); });
+const lightSpellTargets = computed(() => {
+  const light = lightSpell.value;
+  if (!light) return [];
+  // 房租的参与者还包括债权人，触发本次落地的道具只出现在付款人身上。
+  const ids = props.town && light.effect?.kind === 'fee' ? [light.playerId] : light.effect?.playerIds;
+  return (ids?.length ? ids : [light.playerId]).map(id => ({ id, ...spellPlayerPoint(id, props.room.players.find(p => p.id === id)!.position) }));
+});
 const trapTiles = computed(() => props.room.board.filter(tile => tile.barrier || (tile.meteorCharges ?? 0) > 0));
 /** 输入带截停效果的地块，返回读屏说明，封印期间保留标记并说明暂停。 */
 function trapLabel(tile: Tile): string {
@@ -144,6 +237,7 @@ function trapMarkerStyle(tile: Tile): Record<string, string> {
 }
 /** 输入地块编号，返回与棋子一致的缩放后中心坐标，供演出定位。 */
 function effectPoint(id: number): { x: number; y: number } {
+  if (props.town) return project(townCamera.view.value, townPoints.value[id]);
   const cell = tileCoordinates(id, props.room.board.length);
   const inset = props.compact ? 10 : 9; const gap = props.compact ? 4 : 3;
   return { x: (inset + (cell.column - .5) * (size.value - inset * 2 + gap) / dimensions.value.columns) * zoom.value,
@@ -155,6 +249,12 @@ function effectPlayerPoint(playerId: string, position: number, after = false): {
   const together = props.room.players.filter(player => !player.bankrupt && (after ? effect?.moves.find(move => move.playerId === player.id)?.to ?? player.position : player.position) === position);
   const offset = (together.findIndex(player => player.id === playerId) - (together.length - 1) / 2) * 16;
   const point = effectPoint(position);
+  if (props.town) {
+    const index = together.findIndex(player => player.id === playerId);
+    if (index < 0) return point;
+    const foot = seatOnTile(index, together.length), tile = townPoints.value[position];
+    return project(townCamera.view.value, { x: tile.x + foot.x, z: tile.z + foot.z }, foot.size * .48);
+  }
   return { x: point.x + offset, y: point.y };
 }
 const rotating = ref(false);
@@ -194,6 +294,15 @@ const centerStyle = computed(() => {
   };
 });
 const icons = { activity: '✦', supply: '▣', start: '➜', chance: '?', fortune: '✦', jail: 'Ⅱ', property: '⛺' };
+/** 输入地块，返回平面与立体棋盘共用的地块说明。 */
+function describeTile(tile: Tile): string {
+  const name = `${tile.id}号 ${tile.name}`;
+  if (tile.type !== 'property') return name + trapLabel(tile);
+  const owner = tileOwner(tile);
+  const rent = isKamui(tile) ? '封印中，租金0' : owner?.jailed && owner.skipTurns > 0 ? '租金0，房东服刑中'
+    : tile.treasure ? '宝藏免租' : '租金' + landingRentFor(tile, props.room);
+  return `${name}，价格${tile.price}，${rent}，${owner?.name ?? '待购入'}，${tile.level}级${tile.mortgaged ? '，已抵押' : ''}${trapLabel(tile)}`;
+}
 /** 输入地块，返回其所有者的显示颜色。 */
 function ownerColor(tile: Tile): string | undefined { return tileOwner(tile)?.color; }
 /** 输入地块，按拥有者底色的相对亮度返回对比度更高的名牌文字颜色。 */
@@ -241,6 +350,7 @@ function tradeMarkerStyle(id: number) {
 }
 /** 无入参，读取地图可用尺寸；桌面玩家以原字号铺满单屏，其他模式选点保留当前视野，无返回值。 */
 function resizeBoard(): void {
+  if (props.town) return;
   const width = container.value?.clientWidth ?? 700;
   const availableHeight = viewport.value?.clientHeight ?? 0;
   if (width <= 0) return;
@@ -285,6 +395,7 @@ async function referenceTile(id: number, mobile: boolean): Promise<void> {
   if (!props.room.board.some(tile => tile.id === id)) return;
   cancelAnimationFrame(followFrame);
   referencedTile.value = id;
+  if (props.town) { townCamera.focus(id); return; }
   if (mobile) { fullMap.value = false; zoom.value = 1; await nextTick(); }
   const view = viewport.value; const tile = view?.querySelector<HTMLElement>(`[data-cash-tile="${id}"]`);
   if (!view || !tile) return;
@@ -301,7 +412,7 @@ defineExpose({ referenceTile });
 /** 无入参，观战跟随与玩家局部地图按棋子实际位置平滑追踪，点选、全图及特效期间暂停，无返回值。 */
 function followPawn(): void {
   cancelAnimationFrame(followFrame);
-  if (boardEffect.value || props.targeting || fullMap.value || !(following.value || !props.spectator && props.dashboardTarget) || !viewport.value || referencedTile.value != null) return;
+  if (props.town || boardEffect.value || props.targeting || fullMap.value || !(following.value || !props.spectator && props.dashboardTarget) || !viewport.value || referencedTile.value != null) return;
   const view = viewport.value;
   const pawn = Array.from(view.querySelectorAll<HTMLElement>('.map-character')).find(element => element.dataset.playerId === followedPlayer.value?.id);
   if (!pawn) return;
@@ -344,17 +455,14 @@ function focusEffect(): void {
   size.value = Math.max(size.value, dimensions.value.columns * 112 + 16);
   void nextTick(() => {
     if (boardEffect.value !== segment || !viewport.value) return;
-    const effect = segment.boardEffect!;
-    const playerId = effect.playerIds?.[0] ?? segment.playerId;
-    const position = effect.paymentBefore != null ? segment.from : effect.beforeTiles[0]?.id ?? effect.moves[0]?.to ?? props.room.players.find(player => player.id === playerId)?.position ?? segment.from;
-    const point = effectPoint(position);
+    const point = effectPoint(effectTarget.value ?? segment.from);
     viewport.value.scrollTo({ left: point.x - viewport.value.clientWidth / 2, top: point.y - viewport.value.clientHeight / 2, behavior: 'instant' });
     effectCamera.value = { left: viewport.value.scrollLeft, top: viewport.value.scrollTop };
   });
 }
 // 输入当前目标演出，桌面单屏保持铺满；其他布局临时调整视野并在需要时恢复，无返回值。
 watch(boardEffect, effect => {
-  if (desktopSingleScreen.value) return;
+  if (props.town || desktopSingleScreen.value) return;
   if (effect && (localEffects() || cardSpellFor(effect) || fullCardSpellFor(effect))) {
     if (!spellView && (localEffects() || !fullMap.value)) spellView = { zoom: zoom.value, size: size.value, fullMap: fullMap.value, left: viewport.value?.scrollLeft ?? 0, top: viewport.value?.scrollTop ?? 0 };
     if (localEffects()) focusEffect(); else fitBoard();
@@ -365,10 +473,20 @@ watch(boardEffect, effect => {
   }
 }, { flush: 'sync' });
 // 输入布局、观战模式与地图规模变化，重新测量可用区域。
-watch([() => props.classicLayout, () => props.dashboardTarget, () => props.stretch, () => props.spectator, () => props.room.board.length, following], async () => {
+watch([() => props.town, () => props.classicLayout, () => props.dashboardTarget, () => props.stretch, () => props.spectator, () => props.room.board.length, following], async () => {
   fullMap.value = false; lastWidth = 0;
+  if (props.town) {
+    zoom.value = 1; spellView = undefined;
+    size.value = townCamera.frame.value.width;
+    return;
+  }
   await nextTick(); resizeBoard();
 }, { flush: 'post' });
+// 观战从所选模式开始，单屏保留全景。玩家第一次走格可以自动跟随，临时切换平面布局也保留视角。
+watch([() => props.room.gameId, following], () => {
+  if (following.value) townCamera.focus(followedPlayer.value?.position ?? 0, true);
+  else townCamera.reset();
+}, { immediate: !!props.spectator });
 watch([following, () => props.spectator, () => props.dashboardTarget, () => props.targeting, fullMap, referencedTile, boardEffect, () => followedPlayer.value?.id, () => followedPlayer.value?.position, () => animatedPosition.value?.position, moving, zoom, size, height, availableWidth, availableViewportHeight], followPawn, { flush: 'post' });
 watch([() => props.room.roomId, () => props.room.gameId], () => { referencedTile.value = null; });
 onMounted(() => {
@@ -381,13 +499,23 @@ onMounted(() => {
 onBeforeUnmount(() => { cancelAnimationFrame(followFrame); observer?.disconnect(); window.removeEventListener('resize', resizeBoard); document.removeEventListener('click', clearReference); emit('animating', false); });
 </script>
 <template>
-  <div ref="container" class="board-container" :class="{ 'game-board': compact, 'dense-board': compact && dimensions.columns >= 14, 'immersive-board': stretch, 'detached-board': !!dashboardTarget }" :style="{ '--map-zoom': zoom, '--town-background': `url(${imageUrl('/images/board/town-background.png')})`, '--tile-background': `url(${imageUrl('/images/board/tile-common.png')})`, '--property-levels': `url(${imageUrl('/images/board/property-levels.png')})`, '--turn-arrow': `url(${imageUrl('/images/board/turn-arrow.svg')})` }">
-    <div v-if="!stretch || dashboardTarget || spectator" class="board-tools"><span class="eyebrow">{{ room.board.length }} 格城市 <span class="board-direction">· 顺时针前进 ↻</span></span><div class="board-controls"><button v-if="compact && !spectator" class="board-control" :aria-pressed="fullMap" @click="fitBoard">全图</button><button v-if="spectator && compact" class="board-control" :aria-pressed="following" @click="emit('view', 'follow')">跟随模式</button><button v-if="dashboardTarget && !spectator && meId" class="board-control" :aria-pressed="!fullMap" @click="locateMe">我的附近</button><button v-if="compact" class="board-control" @click="locateCurrent">定位棋子</button><label v-if="!spectator || !compact">缩放 <input v-model.number="zoom" aria-label="地图缩放" type="range" :min="dashboardTarget ? 0.01 : bounded ? 0.15 : 0.3" max="1.3" step="0.01" /></label></div></div>
+  <div ref="container" class="board-container" :class="{ 'town-mode': town, 'game-board': compact, 'dense-board': compact && dimensions.columns >= 14, 'immersive-board': stretch, 'detached-board': !!dashboardTarget }" :style="{ '--map-zoom': zoom, '--town-background': `url(${imageUrl('/images/board/town-background.png')})`, '--tile-background': `url(${imageUrl('/images/board/tile-common.png')})`, '--property-levels': `url(${imageUrl('/images/board/property-levels.png')})`, '--turn-arrow': `url(${imageUrl('/images/board/turn-arrow.svg')})` }">
+    <div v-if="!town && (!stretch || dashboardTarget || spectator)" class="board-tools"><span class="eyebrow">{{ room.board.length }} 格城市 <span class="board-direction">· 顺时针前进 ↻</span></span><div class="board-controls"><button v-if="compact && !spectator" class="board-control" :aria-pressed="fullMap" @click="fitBoard">全图</button><button v-if="spectator && compact" class="board-control" :aria-pressed="following" @click="emit('view', 'follow')">跟随模式</button><button v-if="dashboardTarget && !spectator && meId" class="board-control" :aria-pressed="!fullMap" @click="locateMe">我的附近</button><button v-if="compact" class="board-control" @click="locateCurrent">定位棋子</button><label v-if="!spectator || !compact">缩放 <input v-model.number="zoom" aria-label="地图缩放" type="range" :min="dashboardTarget ? 0.01 : bounded ? 0.15 : 0.3" max="1.3" step="0.01" /></label></div></div>
     <p v-if="targetHint && !stretch" class="target-map-hint" role="status">{{ targetHint }}</p>
     <div ref="viewport" class="board-viewport">
-      <div class="board-sizer" :style="{ width: `${size * zoom}px`, height: `${height * zoom}px` }">
+      <div class="board-sizer" :style="town ? undefined : { width: `${size * zoom}px`, height: `${height * zoom}px` }">
+        <slot v-if="town" name="stage" />
+        <TownBoard v-if="town" :room="room" :inspect="inspect" :camera="townCamera" :covered="covered" :points="townPoints" :me-id="meId"
+          :actor="opening ? undefined : followedPlayer?.id" :impacts="impactTiles" :animated="animatedPosition" :movement-label="movementLabel" :rolling="rolling" :dice="diceResult" :moving="moving" :motion="motion" :transfers="transfers" :step="step"
+          :step-ms="moveStepMs" :roll="townDie" :landing="landing" :visited="visitedTiles" :action="townAction" :action-label="effectCaption" :locked="townLocked"
+          :rotating="rotating" :activities="displayedActivityKinds" :countdown="turnsUntilRotation" :starts="startOwners"
+          :markers="tradeMarkers" :referenced="referencedTile" :targeting="targeting" :eligible="eligibleTiles"
+          :selected="selectedTargets ?? (selectedTarget == null ? [] : [selectedTarget])" :hint="targetHint"
+          :rents="connectedRents" :descriptions="townDescriptions" :money="money" :effects="tileEffects"
+          @select="(tile, point) => emit('select', tile, point)" @unavailable="emit('unavailable')" />
+        <template v-else>
         <div class="board" :style="{ width: `${size}px`, height: `${height}px`, transform: `scale(${zoom})`, gridTemplateColumns: `repeat(${dimensions.columns}, 1fr)`, gridTemplateRows: `repeat(${dimensions.rows}, 1fr)` }">
-          <button v-for="tile in room.board" :key="tile.id" :data-cash-tile="tile.id" class="tile" :class="[tile.type, `district-${tile.district}`, effectTiles.has(tile.id) ? `effect-target-${boardEffect?.boardEffect?.kind}` : '', { 'kamui-frozen': !!tile.kamuiCasterId && !!tile.kamuiTurns, 'is-rotating': tile.type === 'activity' && rotating, owned: tile.ownerId, mortgaged: tile.mortgaged, [`level-${tile.level}`]: true, 'my-position': tile.id === (animatedPosition && animatedPosition.id === meId ? animatedPosition.position : room.players.find(p => p.id === meId)?.position), 'motion-trail': visitedTiles.has(tile.id), 'motion-landing': landing && animatedPosition?.position === tile.id, 'current-position': compact && (animatedPosition?.id === current?.id ? animatedPosition?.position : current?.position) === tile.id, 'chat-referenced': referencedTile === tile.id, 'target-eligible': targeting && eligibleTiles?.includes(tile.id), 'target-selected': targeting && (selectedTargets ? selectedTargets.includes(tile.id) : selectedTarget === tile.id), 'target-unavailable': targeting && !eligibleTiles?.includes(tile.id) }]" :aria-description="startOwners[tile.id] ? `${startOwners[tile.id]?.name}的起点` : undefined" :aria-pressed="targeting ? (selectedTargets ? selectedTargets.includes(tile.id) : selectedTarget === tile.id) : undefined" :style="{ gridRow: tileCoordinates(tile.id, room.board.length).row, gridColumn: tileCoordinates(tile.id, room.board.length).column, '--owner': ownerColor(tile) }" :aria-label="`${tile.id}号 ${tile.name}${tile.type === 'property' ? `，价格${tile.price}，租金${rentFor(tile, room.economy, room.board, 1, room.cityRentPercent)}，${room.players.find(player => player.id === tile.ownerId)?.name ?? '待购入'}，${tile.level}级${tile.mortgaged ? '，已抵押' : ''}` : ''}${trapLabel(tile)}`" @click="emit('select', tile)">
+          <button v-for="tile in room.board" :key="tile.id" :data-cash-tile="tile.id" class="tile" :class="[tile.type, `district-${tile.district}`, effectTiles.has(tile.id) ? `effect-target-${boardEffect?.boardEffect?.kind}` : '', { 'kamui-frozen': !!tile.kamuiCasterId && !!tile.kamuiTurns, 'is-rotating': tile.type === 'activity' && rotating, owned: tile.ownerId, mortgaged: tile.mortgaged, [`level-${tile.level}`]: true, 'my-position': tile.id === (animatedPosition && animatedPosition.id === meId ? animatedPosition.position : room.players.find(p => p.id === meId)?.position), 'motion-trail': visitedTiles.has(tile.id), 'motion-landing': landing && animatedPosition?.position === tile.id, 'current-position': compact && (animatedPosition?.id === current?.id ? animatedPosition?.position : current?.position) === tile.id, 'chat-referenced': referencedTile === tile.id, 'target-eligible': targeting && eligibleTiles?.includes(tile.id), 'target-selected': targeting && (selectedTargets ? selectedTargets.includes(tile.id) : selectedTarget === tile.id), 'target-unavailable': targeting && !eligibleTiles?.includes(tile.id) }]" :aria-description="startOwners[tile.id] ? `${startOwners[tile.id]?.name}的起点` : undefined" :aria-pressed="targeting ? (selectedTargets ? selectedTargets.includes(tile.id) : selectedTarget === tile.id) : undefined" :style="{ gridRow: tileCoordinates(tile.id, room.board.length).row, gridColumn: tileCoordinates(tile.id, room.board.length).column, '--owner': ownerColor(tile) }" :aria-label="describeTile(tile)" @click="emit('select', tile)">
             <svg v-if="referencedTile === tile.id" class="chat-reference-glow" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><rect x="2" y="2" width="96" height="96" rx="7" pathLength="100" /></svg>
             <span v-if="compact" class="tile-ground" aria-hidden="true"></span>
             <PropertyArt v-if="compact && tile.type === 'property'" class="property-tile-art" :level="tile.level" :series="tile.buildingSeries" />
@@ -438,22 +566,35 @@ onBeforeUnmount(() => { cancelAnimationFrame(followFrame); observer?.disconnect(
             <span v-if="(player.defenseSpecializationTurns ?? 0) > 0" class="pawn-defense-shield" role="img" :aria-label="`${player.name}的防御特化剩余${player.defenseSpecializationTurns}回合`">🛡️</span>
           </div>
         </div>
-        <div v-if="boardEffect" class="board-spell-stage" :style="{left:`${localEffectCamera ? effectCamera.left : 0}px`,top:`${localEffectCamera ? effectCamera.top : 0}px`,width:`${spellWidth}px`,height:`${spellHeight}px`}">
+        </template>
+        <div v-if="!town && boardEffect" class="board-spell-stage" :style="{left:`${localEffectCamera ? effectCamera.left : 0}px`,top:`${localEffectCamera ? effectCamera.top : 0}px`,width:`${spellWidth}px`,height:`${spellHeight}px`}">
         <LiveCardSpellLayer v-if="cardSpellFor(boardEffect)" :key="boardEffectKey" :segment="boardEffect" :players="room.players" :board="room.board" :point="spellPoint" :player-point="spellPlayerPoint" :tile-size="spellTileSize" :width="spellWidth" :height="spellHeight" @done="finishBoardEffect" />
         <FullCardSpellLayer v-else-if="fullCardSpellFor(boardEffect)" :key="boardEffectKey" :segment="boardEffect" :players="room.players" :point="spellPoint" :player-point="spellPlayerPoint" :tile-size="spellTileSize" :width="spellWidth" :height="spellHeight" @done="finishBoardEffect" />
         <BoardEffectLayer v-else-if="boardEffect.boardEffect" :key="boardEffectKey" :id="boardEffect.id" :actor-id="boardEffect.playerId" :effect="boardEffect.boardEffect" :players="room.players" :board="room.board" :point="spellPoint" :player-point="spellPlayerPoint" :zoom="zoom" :tile-size="effectTileSize" :board-width="spellWidth" :board-height="spellHeight" @done="finishBoardEffect" />
         </div>
-        <slot name="effect-overlay" :point="effectPoint" :player-point="effectPlayerPoint" :tile-size="effectTileSize" :width="size * zoom" :height="height * zoom" />
-        <UniqueUrSpellLayer v-if="lightSpell?.card.rarity==='UR'" :key="lightSpell.key" :card="lightSpell.card" :actor="lightSpellPoint" :targets="[lightSpellPoint]" :effect="lightSpell.effect??undefined" :width="size*zoom" :height="height*zoom" :tile-size="spellTileSize" compact/>
-        <template v-else-if="lightSpell"><div v-for="target in lightSpellTargets" :key="`${lightSpell.key}:${target.id}`" class="light-spell" :style="{left:`${target.x}px`,top:`${target.y}px`}"><FullSpellProp :card="lightSpell.card"/></div></template>
-        <Teleport :to="dashboardTarget || 'body'" :disabled="!dashboardTarget" defer>
-        <div class="board-center" :class="{ 'workbench-center': compact && $slots.controls, 'has-decision': decision }" :style="dashboardTarget ? undefined : centerStyle">
+        <slot name="effect-overlay" :point="effectPoint" :player-point="effectPlayerPoint" :tile-size="effectTileSize" :width="town ? spellWidth : size * zoom" :height="town ? spellHeight : height * zoom" />
+        <UniqueUrSpellLayer v-if="!town && lightSpell?.card.rarity==='UR'" :key="lightSpell.key" :card="lightSpell.card" :actor="lightSpellPoint" :targets="[lightSpellPoint]" :effect="lightSpell.effect??undefined" :width="town ? spellWidth : size*zoom" :height="town ? spellHeight : height*zoom" :tile-size="spellTileSize" compact/>
+        <template v-else-if="!town && lightSpell"><div v-for="target in lightSpellTargets" :key="`${lightSpell.key}:${target.id}`" class="light-spell" :style="{left:`${target.x}px`,top:`${target.y}px`}"><FullSpellProp :card="lightSpell.card"/></div></template>
+        <Teleport v-if="!town || $slots.controls" :to="dashboardTarget || 'body'" :disabled="!dashboardTarget" defer>
+        <div class="board-center" :class="{ 'workbench-center': compact && $slots.controls, 'has-decision': decision }" :style="town || dashboardTarget ? undefined : centerStyle">
           <span class="center-label"><span class="status-dot"></span>{{ spectator ? '公共观战席' : '大富翁-奇迹大陆' }}</span>
           <h2>{{ compact ? '把城市，' : '一步好运' }}<br /><span>{{ compact ? '变成你的主场。' : '一城财富' }}</span></h2>
           <City />
           <div v-if="celebrating" class="village-confetti" aria-hidden="true"><i v-for="leaf in 18" :key="leaf" :style="{ '--leaf': leaf }">{{ leaf % 3 === 0 ? '✦' : '▰' }}</i></div>
           <Teleport :to="statusTarget || 'body'" :disabled="!statusTarget" defer>
-          <div class="turn-display"><PanelFrame v-if="stretch" variant="notice" ornament="right" /><CharacterPawn v-if="current" :avatar-id="current.avatarId" :color="current.color" /><div class="turn-identity"><strong><PlayerText :text="current?.name ?? '玩家'" :players="room.players" />{{ stretch ? '' : room.status === 'finished' ? '赢下了城市' : '的回合' }}</strong><small>{{ room.status === 'finished' ? '本局财富赢家' : `第 ${room.turnNumber} 次行动` }}</small><small v-if="room.cityRentPercent !== undefined" class="city-rent-status" :title="`每发放 ${room.turnOrder.length} 次起点奖励，全城租金增加 10 个百分点`">全城租金 +{{ room.cityRentPercent }}%</small></div><slot name="action-status" /><DiceFace v-if="!diceTarget && (desktopDice && stretch || !diceFullscreen && (!stretch || room.dice !== null))" :class="{ 'turn-die-placeholder': desktopDice && stretch && (diceFullscreen || room.dice === null) }" :aria-hidden="desktopDice && stretch && (diceFullscreen || room.dice === null) ? true : undefined" :value="room.dice" /><slot name="summary" /></div>
+          <div class="turn-display"><PanelFrame v-if="stretch" variant="notice" ornament="right" />
+            <template v-if="town && opening">
+              <span class="town-lottery-icon" aria-hidden="true">✦</span>
+              <div class="turn-identity"><strong>开场抽签</strong><small>{{ room.players.length }} 位玩家 · {{ room.board.length }} 格</small></div>
+            </template>
+            <template v-else>
+              <CharacterPawn v-if="current" :avatar-id="current.avatarId" :color="current.color" />
+              <div class="turn-identity"><strong><template v-if="town">{{ current ? seatName(current) : '玩家' }}{{ room.status === 'playing' ? current?.id === meId && !spectator ? ' · 你的回合' : ' 的回合' : '' }}</template><PlayerText v-else :text="current?.name ?? '玩家'" :players="room.players" />{{ stretch ? '' : room.status === 'finished' ? '赢下了城市' : '的回合' }}</strong><small>{{ room.status === 'finished' ? '本局财富赢家' : `第 ${room.turnNumber} 次行动` }}</small><small v-if="room.cityRentPercent !== undefined" class="city-rent-status" :title="`每发放 ${room.turnOrder.length} 次起点奖励，全城租金增加 10 个百分点`">全城租金 +{{ room.cityRentPercent }}%</small></div>
+            </template>
+            <slot name="action-status" :presentation="effectCaption || (town && animatedPosition ? movementLabel : undefined)" />
+            <DiceFace v-if="!diceTarget && (desktopDice && stretch || !diceFullscreen && (!stretch || room.dice !== null))" :class="{ 'turn-die-placeholder': desktopDice && stretch && (diceFullscreen || room.dice === null) }" :aria-hidden="desktopDice && stretch && (diceFullscreen || room.dice === null) ? true : undefined" :value="room.dice" />
+            <slot name="summary" />
+          </div>
           </Teleport>
           <div v-if="$slots.controls" class="board-center-controls"><slot name="controls" /></div>
           <div class="turn-order"><span v-for="id in room.turnOrder" :key="id" :class="{ active: id === current?.id, eliminated: room.players.find(p => p.id === id)?.bankrupt }" :style="{ '--player-color': room.players.find(p => p.id === id)?.color }"><PlayerText :text="room.players.find(p => p.id === id)?.name ?? '玩家'" :players="room.players" /></span></div>
@@ -463,18 +604,18 @@ onBeforeUnmount(() => { cancelAnimationFrame(followFrame); observer?.disconnect(
       </div>
     </div>
     <Teleport to="body">
-      <DesktopDiceThrow v-if="desktopDice && diceFullscreen && motion && motionPlayer && diceResult !== null" :key="motion.id" :board="container" :player="motionPlayer" :mine="!spectator && motionPlayer.id === meId" :value="diceResult" :rolling="rolling" :duration="diceRollMs" />
+      <DesktopDiceThrow v-if="!townDie && (desktopDice || town) && diceFullscreen && motion && motionPlayer && diceResult !== null" :key="motion.id" :board="container" :player="motionPlayer" :mine="!spectator && motionPlayer.id === meId" :value="diceResult" :rolling="rolling" :duration="diceRollMs" />
     </Teleport>
     <div ref="feedbackArea" class="board-local-feedback"></div>
     <Teleport :to="diceTarget || feedbackArea || 'body'" defer>
       <Transition name="dice-overlay">
-        <div v-if="!desktopDice && diceFullscreen && motion && motionPlayer" :key="motion.id" class="dice-overlay" :class="{ 'is-rolling': rolling }" role="status" aria-live="polite">
+        <div v-if="!desktopDice && !town && diceFullscreen && motion && motionPlayer" :key="motion.id" class="dice-overlay" :class="{ 'is-rolling': rolling }" role="status" aria-live="polite">
           <div class="dice-stage" aria-hidden="true"><HolidayDiceEffects :rolling="rolling" /><DiceFace :value="rolling ? diceFace : diceResult" :rolling="rolling" :settled="!rolling" /></div>
           <div class="dice-overlay-caption"><strong><PlayerText :text="motionPlayer.name" :players="room.players" /></strong><span>{{ movementLabel }}</span></div>
         </div>
       </Transition>
       <Transition name="motion-feedback">
-        <div v-if="motion && motionPlayer && !diceFullscreen && !motion.boardEffect" :key="motion.id" class="board-motion-feedback" :class="{ 'is-rolling': rolling, 'is-settled': !rolling }" :style="{ '--motion-color': motionPlayer.color }" role="status" aria-live="polite">
+        <div v-if="!town && motion && motionPlayer && !diceFullscreen && !motion.boardEffect" :key="motion.id" class="board-motion-feedback" :class="{ 'is-rolling': rolling, 'is-settled': !rolling }" :style="{ '--motion-color': motionPlayer.color }" role="status" aria-live="polite">
           <div v-if="diceResult !== null" class="dice-stage" aria-hidden="true"><HolidayDiceEffects :rolling="rolling" /><DiceFace :value="rolling ? diceFace : diceResult" :rolling="rolling" :settled="!rolling" /></div>
           <CharacterPawn v-else :avatar-id="motionPlayer.avatarId" :color="motionPlayer.color" :moving="moving" />
           <div class="motion-caption"><strong><PlayerText :text="motionPlayer.name" :players="room.players" /></strong><span>{{ movementLabel }}</span><div v-if="!rolling && motion.path.length" class="motion-progress" aria-hidden="true"><i :style="{ width: `${step / motion.path.length * 100}%` }"></i></div></div>
@@ -494,6 +635,7 @@ onBeforeUnmount(() => { cancelAnimationFrame(followFrame); observer?.disconnect(
 .board-state-legend .tile-trap-marker { --trap-size:20px; }
 .board-container { position:relative; }
 .board-spell-stage { position:absolute;z-index:20;pointer-events:none; }
+/* 传送的棋子由立体场景绘制，保留原卡的门、光环与粒子。 */
 .light-spell { position:absolute;z-index:21;width:48px;height:48px;transform:translate(-50%,-120%);pointer-events:none;animation:light-spell .9s ease-out both; }
 @keyframes light-spell { 0% { opacity:0;scale:.5; } 20%,65% { opacity:1;scale:1; } 100% { opacity:0;translate:0 -16px; } }
 .board-local-feedback { position:absolute; inset:0; pointer-events:none; z-index:13; }

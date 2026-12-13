@@ -17,7 +17,7 @@ import MinorityScene from './MinorityScene.vue';
 import BlindBoxScene from './BlindBoxScene.vue';
 import ActivityPresentation from './ActivityPresentation.vue';
 import '../../activities.css';
-const props = defineProps<{ paused?: boolean; cardPending?: boolean; rouletteRevealing?: boolean; spectator?: boolean }>();
+const props = defineProps<{ mountTo?: string; paused?: boolean; cardPending?: boolean; rouletteRevealing?: boolean; spectator?: boolean }>();
 const emit = defineEmits<{ presenting: [active: boolean] }>();
 const game = useGameStore(); const open = ref(true);
 const claimRevealing = ref(false);
@@ -106,10 +106,10 @@ onBeforeUnmount(() => { clearInterval(hoof); emit('presenting', false); });
 <template>
   <button v-if="activity && activity.stage !== 'payment'" type="button" class="turn-action-status turn-action-link activity-action" :disabled="paused" aria-haspopup="dialog" :aria-expanded="modalOpen" :title="progress || '点击进入活动'" @click="open = true"><span class="activity-action-copy"><strong>当前行动：{{ ACTIVITY_NAMES[activity.kind] }}</strong><small v-if="progress">{{ progress }}</small></span><span class="activity-action-enter">进入活动 <span aria-hidden="true">↗</span></span></button>
   <slot v-else />
-  <Teleport to="body">
+  <Teleport :to="mountTo || 'body'" :defer="!!mountTo">
     <RouletteOutcome v-if="activity && rouletteRevealing" :activity="activity" animated />
   </Teleport>
-  <Modal v-if="activity && activity.stage !== 'payment'" :open="modalOpen" :close-disabled="resultRevealingNow" :title="ACTIVITY_NAMES[activity.kind]" wide panel-class="activity-modal" @close="close">
+  <Modal :mount-to="mountTo" v-if="activity && activity.stage !== 'payment'" :open="modalOpen" :close-disabled="resultRevealingNow" :title="ACTIVITY_NAMES[activity.kind]" wide panel-class="activity-modal" @close="close">
     <div class="activity-scene activity-variant" :class="[`activity-${activity.kind}`, { 'has-result': activity.settled }]" style="--activity-background:none">
       <div class="activity-host-caption"><span>苏暖暖的游园会</span><strong>{{ ACTIVITY_NAMES[activity.kind] }}</strong><small v-if="progress">{{ progress }}</small></div>
       <div class="activity-content">

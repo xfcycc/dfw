@@ -8,7 +8,7 @@ const props = defineProps<{ room: PublicRoomState; playerId: string; live: boole
 const balance = computed(() => props.room.players.find(player => player.id === props.playerId)?.cash ?? 0);
 const displayed = ref(balance.value);
 const target = ref<HTMLElement>();
-const flight = ref<{ key: number; amount: number; x: number; y: number; dx: number; dy: number } | null>(null);
+const flight = ref<{ key: number; amount: number; x: number; y: number; dx: number; dy: number; town: boolean } | null>(null);
 const counting = ref(false);
 const direction = ref(0);
 const announcement = ref('');
@@ -31,16 +31,27 @@ function present(): void {
   const change = changes.shift();
   const destination = target.value?.getBoundingClientRect();
   if (!change || !destination) { reset(); return; }
-  const board = target.value?.closest('.board-container');
+  // 小镇的手机现金栏挂在棋盘外。只在当前房间内找地块，画外的收支改从钱包附近出现。
+  const town = target.value?.closest('.town-session')?.querySelector('.town');
+  const board = town ?? target.value?.closest('.board-container');
+  const frameBox = town?.getBoundingClientRect();
   const source = board?.querySelector<HTMLElement>(`[data-cash-tile="${change.tileId}"]`)?.getBoundingClientRect();
   const endX = destination.left + destination.width / 2;
   const endY = destination.top + destination.height / 2;
-  const visible = source && source.bottom > 0 && source.top < window.innerHeight && source.right > 0 && source.left < window.innerWidth;
-  const x = visible ? Math.max(65, Math.min(window.innerWidth - 65, source.left + source.width / 2)) : Math.max(65, Math.min(window.innerWidth - 65, endX));
-  const y = visible ? Math.max(40, Math.min(window.innerHeight - 40, source.top + source.height / 2)) : Math.min(window.innerHeight - 40, endY + 100);
+  const visible = source && source.bottom > (frameBox?.top ?? 0) && source.top < (frameBox?.bottom ?? window.innerHeight)
+    && source.right > (frameBox?.left ?? 0) && source.left < (frameBox?.right ?? window.innerWidth);
+  let x = Math.max(68, Math.min(window.innerWidth - 68, visible ? source.left + source.width / 2 : endX));
+  let y = Math.max(40, Math.min(window.innerHeight - 40, visible ? source.top + source.height / 2 : endY + 100));
+  if (frameBox && visible) {
+    // 金额泡从地块更宽敞的一侧飞向钱包，避开正上方的头像。落地决策关闭时镜头也可能正在归位。
+    const side = x < frameBox.left + frameBox.width / 2 ? 1 : -1;
+    const inset = Math.min(72, frameBox.width / 4);
+    x = Math.max(frameBox.left + inset, Math.min(frameBox.right - inset, x + side * (inset + source.width * .55)));
+    y = Math.max(frameBox.top + 66, Math.min(frameBox.bottom - 52, y + 27));
+  }
   direction.value = change.amount > 0 ? 1 : -1;
   counting.value = false;
-  flight.value = { key: ++sequence, amount: change.amount, x, y, dx: endX - x, dy: endY - y };
+  flight.value = { key: ++sequence, amount: change.amount, town: !!town, x, y, dx: endX - x, dy: endY - y };
   const from = displayed.value;
   let started: number | undefined;
   /** 输入动画帧时间，飞行结束后平滑增减金额，结束时精确落到服务端余额，无返回值。 */
@@ -92,7 +103,7 @@ onBeforeUnmount(() => { reset(); document.removeEventListener('visibilitychange'
     <span class="sr-only" role="status">{{ announcement }}</span>
   </span>
   <Teleport to="body">
-    <div v-if="flight" :key="flight.key" class="cash-flight" :class="{ 'cash-expense': flight.amount < 0 }" :style="{ left: `${flight.x}px`, top: `${flight.y}px`, '--cash-dx': `${flight.dx}px`, '--cash-dy': `${flight.dy}px`, animationDuration: `${FLIGHT_MS}ms` }" aria-hidden="true">
+    <div v-if="flight" :key="flight.key" class="cash-flight" :class="{ 'cash-expense': flight.amount < 0, 'town-flight': flight.town }" :style="{ left: `${flight.x}px`, top: `${flight.y}px`, '--cash-dx': `${flight.dx}px`, '--cash-dy': `${flight.dy}px`, animationDuration: `${FLIGHT_MS}ms` }" aria-hidden="true">
       <AssetStatIcon kind="cash" /><strong>{{ flight.amount > 0 ? '+' : '−' }}¥{{ Math.abs(flight.amount).toLocaleString() }}</strong>
       <span>{{ flight.amount > 0 ? '收入' : '支出' }}</span>
     </div>
@@ -109,6 +120,11 @@ onBeforeUnmount(() => { reset(); document.removeEventListener('visibilitychange'
 .cash-counting.cash-expense::after { border-color: #d8b297; }
 .cash-flight { position: fixed; z-index: 180; display: flex; align-items: center; gap: 6px; width: max-content; padding: 9px 13px; border: 1px solid #cbdcb0; border-radius: 18px; background: #fffbea; box-shadow: 0 5px 20px #40583426; color: #4f7443; font-size: 18px; pointer-events: none; animation: cash-travel .85s cubic-bezier(.35, 0, .4, 1) both; }
 .cash-flight > span { font-size: 11px; }
+.cash-flight.town-flight { padding: 7px 10px; border-radius: 14px; color: #08725a; font-size: 16px; }
+.cash-flight.town-flight.cash-expense { color: #ac4525; }
+@media (max-width: 600px), (max-height: 500px) {
+  .town-flight > span { display: none; }
+}
 .cash-flight.cash-expense { color: #af7657; border-color: #dfc6ae; }
 @keyframes cash-travel {
   0% { opacity: 0; transform: translate(-50%, -50%) scale(.65); }

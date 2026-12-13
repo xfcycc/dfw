@@ -6,7 +6,7 @@ import AssetStatIcon from './AssetStatIcon.vue';
 import PropertyTile from './PropertyTile.vue';
 import Modal from './Modal.vue';
 import { BOT_DIFFICULTY_LABELS, type PublicRoomState, type Tile } from '../../shared/types';
-const props = defineProps<{ room: PublicRoomState; meId?: string; canRemove?: boolean; busy?: boolean; targeting?: boolean; targetHint?: string; eligiblePlayers?: string[]; selectedTarget?: string; compact?: boolean }>();
+const props = defineProps<{ room: PublicRoomState; mountTo?: string; meId?: string; canRemove?: boolean; busy?: boolean; targeting?: boolean; targetHint?: string; eligiblePlayers?: string[]; selectedTarget?: string; compact?: boolean }>();
 const emit = defineEmits<{ select: [tile: Tile]; remove: [playerId: string]; selectPlayer: [playerId: string] }>();
 const propertyPlayerId = ref<string | null>(null);
 const propertyStanding = computed(() => standings.value.find(({ player }) => player.id === propertyPlayerId.value));
@@ -55,7 +55,7 @@ function selectProperty(tile: Tile): void {
       <div class="ranking-status"><span v-for="effect in player.crossoverEffects ?? []" :key="effect" class="buff">{{ effect }}</span><span v-if="player.botDifficulty" class="buff ranking-bot-label">机器人 · {{ BOT_DIFFICULTY_LABELS[player.botDifficulty] }}</span><span v-if="player.controlProtectionTurns" class="buff" title="可抵挡外部强制休息、入狱及蓝银缠绕">控制保护 {{ player.controlProtectionTurns }} 回合</span><span v-if="player.trapImmunityTurns" class="buff">免疫 {{ player.trapImmunityTurns }} 回合</span><span v-if="player.nextPaymentWaiver" class="buff">下次免单</span><span v-if="player.nextRentDouble" class="buff">租金翻倍</span><span v-if="(player.handLimit ?? 6) !== 6" class="debuff">手牌上限 {{ player.handLimit }}</span><span v-if="player.nextRollHalf" class="debuff">下次基础步数减半</span><span v-if="player.nextMoveDouble" class="buff" title="下一次最终移动距离×2，传送与换位不消耗">塔塔开 · 移动×2</span><span v-if="player.skipTurns || player.jailed" class="debuff">{{ player.jailed ? '监禁' : '休息' }} {{ player.skipTurns }} 次{{ player.jailed && player.skipTurns > 0 ? ' · 停租' : '' }}</span></div>
     </article>
   </section>
-  <Modal v-if="propertyStanding" panel-class="modern-modal player-properties-modal" :title="`${propertyStanding.player.name} 的地产`" @close="propertyPlayerId = null">
+  <Modal :mount-to="mountTo" v-if="propertyStanding" panel-class="modern-modal player-properties-modal" :title="`${propertyStanding.player.name} 的地产`" @close="propertyPlayerId = null">
     <p class="muted">{{ propertyStanding.tiles.length }} 处地产<span v-if="propertyStanding.mortgaged"> · {{ propertyStanding.mortgaged }} 处抵押</span></p>
     <div v-if="propertyStanding.tiles.length" class="ranking-tile-list"><PropertyTile v-for="tile in propertyStanding.tiles" :key="tile.id" :tile="tile" :room="room" @select="selectProperty" /></div>
     <p v-else class="muted">暂无地产</p>

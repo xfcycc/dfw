@@ -32,6 +32,28 @@ function position(id: string): { level: number; side: number; fallen: boolean } 
   const level = a.safePaths?.length ?? 0;
   return { level, side: a.safePaths?.at(-1) ?? 0, fallen: false };
 }
+// 只按已经公开的位置分组，同一落点每排最多三人。旁观者不占用上桥者的站位。
+const travelers = computed(() => {
+  const spots = players.value.map(player => {
+    const spot = position(player.id);
+    const benched = props.activity.stage !== 'select' && (props.activity.wagers[player.id] === undefined
+      || !props.activity.contenders.includes(player.id) && !spot.fallen);
+    return { player, benched, ...spot };
+  });
+  return spots.map((spot, index) => {
+    const group = spots.filter(p => p.level === spot.level && p.side === spot.side && p.benched === spot.benched);
+    const slot = group.indexOf(spot), row = Math.floor(slot / 3);
+    const column = slot % 3 - (Math.min(3, group.length - row * 3) - 1) / 2;
+    const style = {
+      left: `${spot.level === 4 ? 93 : spot.level ? 2 + spot.level * 24 : 7}%`,
+      top: spot.side === 1 ? '34%' : spot.side === 2 ? '74%' : '55%',
+      '--offset': `${(index % 3 - 1) * 16}px`, '--row': `${Math.floor(index / 3) * 15}px`,
+      '--seat': column, '--line': `${(row - (group.length > 3 ? .5 : 0)) * 15}px`,
+      '--bridge-arrival': `${450 + index * 100}ms`,
+    };
+    return { ...spot, style };
+  });
+});
 /** 输入参与者编号，返回报名或过桥状态，不公开未揭晓的他人方向。 */
 function status(id: string): string {
   const a = props.activity;
@@ -46,7 +68,7 @@ function status(id: string): string {
 <template>
   <div class="bridge-scene">
     <p>自愿支付 <strong>¥{{ money.horseStake?.toLocaleString() }}</strong> · 连过三关，每位通关者得 <strong>¥{{ money.horsePrize?.toLocaleString() }}</strong></p>
-    <p class="activity-help">从左向右过桥，每列上下两块玻璃，分别对应左路与右路。点击本关玻璃秘密选路，全员锁定后揭晓。</p>
+    <p v-if="!activity.settled" class="activity-help">从左向右过桥，每列上下两块玻璃，分别对应左路与右路。点击本关玻璃秘密选路，全员锁定后揭晓。</p>
     <div class="glass-bridge" :class="{ animate: animate && !inactive }">
       <ActivityArtwork name="bridge-scene" backdrop />
       <div class="bridge-deck start"><strong>起点</strong><small>准备上桥</small></div>
@@ -60,8 +82,9 @@ function status(id: string): string {
       </div>
       <div class="bridge-deck finish"><strong>终点</strong><small>三关大奖</small><span aria-hidden="true">⚑</span></div>
       <div class="bridge-pawns" aria-hidden="true">
-        <div v-for="(player, index) in players" :key="player.id" class="bridge-traveler" :class="{ finished: position(player.id).level === 4, fallen: position(player.id).fallen, 'latest-fall': falls[player.id]?.level === activity.safePaths?.length, benched: activity.stage !== 'select' && (activity.wagers[player.id] === undefined || !activity.contenders.includes(player.id) && !falls[player.id]) }" :style="{ left: `${position(player.id).level === 4 ? 93 : position(player.id).level ? 2 + position(player.id).level * 24 : 7}%`, top: position(player.id).side === 1 ? '34%' : position(player.id).side === 2 ? '74%' : '55%', '--offset': `${(index % 3 - 1) * 16}px`, '--row': `${Math.floor(index / 3) * 15}px`, '--bridge-arrival': `${450 + index * 100}ms` }">
-          <span :key="`${position(player.id).level}:${position(player.id).side}`" class="bridge-hop"><CharacterPawn :avatar-id="player.avatarId" :color="player.color" /></span>
+        <div v-for="{ player, level, side, fallen, benched, style } in travelers" :key="player.id" class="bridge-traveler"
+          :class="{ finished: level === 4, fallen, 'latest-fall': falls[player.id]?.level === activity.safePaths?.length, benched }" :style="style">
+          <span :key="`${level}:${side}`" class="bridge-hop"><CharacterPawn :avatar-id="player.avatarId" :color="player.color" /></span>
         </div>
       </div>
     </div>
@@ -71,6 +94,6 @@ function status(id: string): string {
     <p v-if="activity.stage === 'bridge_reveal'" class="activity-stage-caption">所有人已锁定，玻璃承重中…</p>
     <p v-if="activity.stage === 'bridge_round'" class="activity-stage-caption" role="status">{{ activity.summary }}</p>
     <p v-if="activity.stage === 'bridge_select' && ownSelection != null" class="activity-help">你已跳上{{ ownSelection === 1 ? '左路' : '右路' }}玻璃，等待其他玩家锁定。</p>
-    <p v-if="activity.stage !== 'select' && game.me && !activity.contenders.includes(game.me.id)" class="activity-help">你在观赛席，为桥上的朋友助威吧。</p>
+    <p v-if="!activity.settled && activity.stage !== 'select' && game.me && !activity.contenders.includes(game.me.id)" class="activity-help">你在观赛席，为桥上的朋友助威吧。</p>
   </div>
 </template>

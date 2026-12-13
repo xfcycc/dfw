@@ -62,13 +62,50 @@ export function playSound(sound: Sound): void {
   const generation = soundGeneration;
   void loadSound(sound, device).then(buffer => {
     if (!buffer || context !== device || device.state !== 'running' || !audioPreferences.sound || document.hidden && !audioPreferences.backgroundSound || generation !== soundGeneration || performance.now() - now > 250) return;
-    const voice = device.createBufferSource();
-    voice.buffer = buffer;
-    voice.connect(soundGain!);
-    voices.add(voice);
-    voice.onended = () => { voices.delete(voice); voice.disconnect(); };
-    voice.start();
+    startVoice(device, buffer);
   });
+}
+
+/** 输入音频设备和短音采样，接入同一音量和静音控制，无返回值。 */
+function startVoice(device: AudioContext, buffer: AudioBuffer): void {
+  const voice = device.createBufferSource();
+  voice.buffer = buffer;
+  voice.connect(soundGain!);
+  voices.add(voice);
+  voice.onended = () => { voices.delete(voice); voice.disconnect(); };
+  voice.start();
+}
+
+/** 输入接触面和碰撞速度，按材质与冲击力播放一次短音，无返回值。 */
+export function playDiceImpact(surface: 'clock' | 'beacon' | 'lodge' | 'bakery' | 'wheel' | 'grass', speed: number): void {
+  if (!audioPreferences.sound || !context || context.state !== 'running' || document.hidden && !audioPreferences.backgroundSound) return;
+  // 依次为撞击、两处共振的频率及衰减率。钟楼余振最长，灯塔金属顶更亮，木屋和陶瓦迅速收声。
+  const [body, ring, edge, decay] = {
+    clock: [248, 784, 1625, 10],
+    beacon: [329, 1243, 2960, 21],
+    lodge: [176, 413, 918, 54],
+    bakery: [281, 967, 2265, 37],
+    wheel: [356, 1519, 3186, 16],
+    grass: [126, 0, 0, 46],
+  }[surface];
+  const grass = surface === 'grass';
+  const rate = context.sampleRate;
+  const buffer = context.createBuffer(1, Math.ceil(rate * Math.max(.16, 5 / decay)), rate);
+  const samples = buffer.getChannelData(0);
+  const strength = Math.min(.86, speed / 10) * (grass ? .78 : 1);
+  let rustle = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / rate, phase = 2 * Math.PI * t, noise = Math.random() - .5;
+    const thud = .55 * Math.sin(body * phase) * Math.exp(-37 * t);
+    // 草地吸收高频碰撞，只留轻微的草叶摩擦。
+    if (grass) rustle += .32 * (noise - rustle);
+    const tap = grass ? .34 * rustle * Math.exp(-32 * t)
+      : (.23 * Math.sin(ring * phase) + .095 * Math.sin(edge * phase)) * Math.exp(-decay * t) + noise * .32 * Math.exp(-215 * t);
+    // 轮舱撞停的一刹，短促的金属碰响后紧跟一声衰减的轴承杂响。
+    const rattle = surface === 'wheel' && t > .037 ? .27 * noise * Math.exp(-51 * (t - .037)) : 0;
+    samples[i] = (thud + tap + rattle) * strength;
+  }
+  startVoice(context, buffer);
 }
 
 /** 无入参，停止仍在播放或等待的短音效，避免关闭声音后残留。 */
@@ -155,7 +192,8 @@ export function useAudioEnvironment(musicScene: () => MusicScene): void {
   function gesture(event: Event): void {
     if (event instanceof KeyboardEvent && (event.repeat || !['Enter', ' '].includes(event.key))) return;
     const button = event.target instanceof Element ? event.target.closest('button, a, summary') : null;
-    void enableAudio().then(() => { if (button && !button.matches(':disabled, [aria-disabled="true"]')) playSound('click'); });
+    // 可拖动的地块在抬手确认选中后自行发声，按下时只做音频解锁。
+    void enableAudio().then(() => { if (button && !button.matches(':disabled, [aria-disabled="true"], [data-sound-on-select]')) playSound('click'); });
   }
   /** 无入参，按后台偏好同步音乐与音效；仅两类后台声音都关闭时挂起设备。 */
   function visibility(): void {

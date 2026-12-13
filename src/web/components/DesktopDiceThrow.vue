@@ -16,12 +16,12 @@ const throwStyle = computed(() => {
 });
 /** 无入参，测量本人掷骰按钮或行动玩家地图头像与棋盘中央的视口坐标，无返回值。 */
 function measureThrow(): void {
-  const board = props.board?.querySelector<HTMLElement>('.board');
+  const board = props.board?.querySelector<HTMLElement>('.board, .town');
   if (!board) return;
   const bounds = board.getBoundingClientRect();
   const source = props.mine
-    ? props.board?.closest('.room-page')?.querySelector<HTMLElement>('[data-dice-roll]')
-    : Array.from(props.board?.querySelectorAll<HTMLElement>('.map-character[data-player-id]') ?? []).find(element => element.dataset.playerId === props.player.id);
+    ? props.board?.closest('.room-page')?.querySelector<HTMLElement>('[data-dice-roll], .mobile-roll-button')
+    : Array.from(props.board?.querySelectorAll<HTMLElement>('.map-character[data-player-id], .traveler[data-player-id]') ?? []).find(element => element.dataset.playerId === props.player.id);
   const origin = source?.getBoundingClientRect();
   const x = bounds.left + bounds.width / 2; const y = bounds.top + bounds.height / 2;
   placement.value = { x, y, dx: origin ? origin.left + origin.width / 2 - x : 0, dy: origin ? origin.top + origin.height / 2 - y : 0 };

@@ -40,11 +40,11 @@ function inOtherSlot(id: string): boolean { return !!props.twoPlayers && id === 
 </script>
 <template>
   <div class="target-selector">
-    <div v-if="!playerTarget" class="target-search-tools">
+    <div v-if="!playerTarget" class="target-search-tools" :class="{ 'short-list': available.length <= 3 && !query && ownership === 'all' }">
       <div class="target-list-heading"><span>可选地块 · {{ available.length }}</span><button type="button" class="button secondary small" :disabled="disabled || !available.length" @click="emit('map')">地图点选 ↗</button></div>
       <label class="field target-search">搜索地块<input v-model="query" type="search" placeholder="地块名称、编号或所有者" autocomplete="off" :disabled="disabled" /></label>
       <div v-if="meId && ownershipFilters.some(filter => filter.id === 'mine' && filter.count) && available.length > ownershipFilters[1]!.count" class="target-owner-filters" role="group" aria-label="按地块归属筛选"><button v-for="filter in ownershipFilters" :key="filter.id" type="button" :aria-pressed="ownership === filter.id" :disabled="disabled" @click="ownership = filter.id">{{ filter.label }} {{ filter.count }}</button></div>
-      <p class="target-result-count" role="status">{{ filtered.length ? `显示 ${filtered.length} 处可选地块` : available.length ? '没有匹配的可选地块，试试其他关键词或归属。' : '本次没有符合条件的地块。' }}</p>
+      <p class="target-result-count" :class="{ unfiltered: available.length && !query && ownership === 'all' }" role="status">{{ filtered.length ? `显示 ${filtered.length} 处可选地块` : available.length ? '没有匹配的可选地块，试试其他关键词或归属。' : '本次没有符合条件的地块。' }}</p>
     </div>
     <div v-if="twoPlayers" class="target-player-slots" role="group" aria-label="选择换位玩家">
       <button v-for="slot in ([1, 2] as const)" :key="slot" type="button" :aria-pressed="playerSlot === slot" :disabled="disabled" @click="playerSlot = slot"><small>{{ slot === 1 ? '第一位玩家' : '第二位玩家' }}</small><strong><PlayerText :text="options.find(option => option.id === (slot === 1 ? selected : secondSelected))?.name ?? '点击头像选择'" /></strong></button>

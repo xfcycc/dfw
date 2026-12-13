@@ -20,11 +20,13 @@
   },
   "dependencies": {
     "pinia": "^3.0.3",
+    "three": "^0.180.0",
     "vue": "^3.5.22",
     "vue-router": "^4.6.3"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/three": "^0.180.0",
     "@vitejs/plugin-vue": "^6.0.1",
     "mysql2": "^3.24.5",
     "tsx": "^4.20.6",

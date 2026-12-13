@@ -1,4 +1,4 @@
-import type { BoardEffect } from '../shared/types';
+import type { BoardEffect, BoardEffectTile } from '../shared/types';
 import type { EffectSpriteKind } from './effect-sprites';
 
 /** 已接入的表现目录；同一业务机制复用素材，时长只影响展示。 */
@@ -55,5 +55,11 @@ export const BOARD_EFFECTS = {
 
 /** 输入效果类型，返回整段演出时长；零表示直接衔接原流程，不播放或等待特效。 */
 export function boardEffectDuration(kind: BoardEffect['kind']): number { return BOARD_EFFECTS[kind]?.duration ?? 1400; }
+/** 输入公开事件类型和地产变化，判断防拆是否生效，区分抵挡与直接清除附加效果。 */
+export function shieldHeld(kind: BoardEffect['kind'], before: BoardEffectTile, after: BoardEffectTile): boolean {
+  if (kind === 'shieldBlock') return true;
+  return (kind === 'demolish' || kind === 'tornado') && before.level === after.level
+    && (before.demolitionShieldCharges ?? Number(!!before.demolitionShield)) > (after.demolitionShieldCharges ?? Number(!!after.demolitionShield));
+}
 /** 输入效果类型，返回播放提示，不覆盖卡牌自身冻结的业务文案。 */
 export function boardEffectLabel(kind: BoardEffect['kind']): string { return BOARD_EFFECTS[kind]?.label ?? '效果发动'; }

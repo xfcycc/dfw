@@ -121,6 +121,8 @@ watchEffect(() => {
       <p v-if="game.privateData?.soulRingRemaining" class="notice">十万年魂环仍在生效，不能重复发动或刷新。</p>
     </template>
     <p v-if="rushRent" class="notice warning">{{ rushRent }}</p>
+    <p v-if="card.kind === 'timeRestore' && !tiles.length" class="notice" role="status">当前没有可恢复的自家地产。受到对手或事件破坏后，在有效期内使用这张牌。</p>
+    <p v-if="['thunderLord', 'fireBurial', 'igniteSea', 'starburst', 'corruption', 'sevenSwords'].includes(card.kind) && !tiles.length" class="notice" role="status">暂时没有符合条件的对手地产，可先保留这张牌。</p>
     <p v-if="card.kind === 'bankai'" class="notice">{{ (card.parameters?.version ?? 0) >= 2 ? '发动后，本回合最多再出2张其他主动牌，含UR；不能再用卍解或投影。替代移动后结束出牌，其他限制和费用照常。' : '确认发动后消耗卡与主动次数，并固定两枚骰点；随后必须选一枚前进或后退。' }}</p>
     <p v-if="card.kind === 'igniteSea' && first !== ''" class="notice warning">先移除所选地产全部护盾，再降低 {{ Math.min(3, 1 + (tiles.find(t => String(t.id) === first)?.demolitionShieldCharges || (tiles.find(t => String(t.id) === first)?.demolitionShield ? 1 : 0))) }} 级建筑（不低于0级）；对手可主动防御，其他附加效果保留。</p>
     <label v-if="card.kind === 'voidTears'" class="field">第二处空间端点<MapTileSelect v-model="second" label="选择第二端点" :options="options.filter(v => v.value !== first || v.value === '')" /></label>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RULES } from '../../shared/rules';
 import { imageUrl } from '../image-assets';
 import { onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -7,9 +8,12 @@ import { selectArchiveCode } from '../archive';
 import Modal from '../components/Modal.vue';
 import AudioSettings from '../components/AudioSettings.vue';
 import Archives from './Archives.vue';
+import TownWelcome from '../components/TownWelcome.vue';
+import { useBoardView } from '../town/preference';
 import { holidayPreview, holidayTheme } from '../holiday-theme';
 import HolidayDecorations from '../components/HolidayDecorations.vue';
 import riversideMarket from '../assets/home-riverside-market.webp';
+const { town, setTown } = useBoardView();
 const game = useGameStore();
 const router = useRouter();
 const route = useRoute();
@@ -51,10 +55,15 @@ async function submit(): Promise<void> {
 }
 </script>
 <template>
-  <div class="home-page">
-    <img class="home-background" :src="holidayTheme?.background || (holidayPreview === 'default' ? imageUrl('/images/home-town.png') : riversideMarket)" alt="" fetchpriority="high" />
+  <div class="home-page" :class="{ 'harbor-home': town && !holidayTheme }">
+    <TownWelcome v-if="town && !holidayTheme" class="home-scene" :paused="entryOpen || archivesOpen" @unavailable="town = false" />
+    <img v-else class="home-background" :src="holidayTheme?.background || (holidayPreview === 'default' ? imageUrl('/images/home-town.png') : riversideMarket)" alt="" fetchpriority="high" />
     <HolidayDecorations />
     <header class="home-toolbar">
+      <button type="button" class="home-tool-button home-history" :aria-label="town ? '切换为平面棋盘' : '切换为立体棋盘'" :aria-pressed="town" @click="setTown(!town)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10"/></svg>
+        {{ town ? '3D 小镇' : '2D 平面' }}
+      </button>
       <AudioSettings class="home-tool-button" />
       <button class="home-tool-button home-history" aria-haspopup="dialog" @click="archivesOpen = true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 5v6h6M12 7v5l3 2" /></svg>
@@ -91,6 +100,7 @@ async function submit(): Promise<void> {
     </Modal>
     <Modal v-if="entryOpen" :title="mode === 'create' ? '创建房间' : mode === 'join' ? '加入房间' : '投屏观战'" @close="closeEntry">
       <form class="home-entry-form" :aria-busy="loading" @submit.prevent="submit">
+        <p v-if="town && mode === 'create'" class="town-players"><b>{{ RULES.minPlayers }}–{{ RULES.maxPlayers }} 人</b>建房后可邀请朋友，独自玩可添加机器人。</p>
         <label v-if="mode !== 'spectate'" class="field">你的昵称 <span class="optional">选填</span><input v-model="name" placeholder="今天的财富新星" autocomplete="nickname" :disabled="loading" /></label>
         <label v-if="mode !== 'create'" class="field">房间号<input v-model="code" class="room-code-input" placeholder="输入 6 位房间号" inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" required :disabled="loading" /></label>
         <p v-if="error" class="error-text" role="alert">{{ error }}</p>
@@ -101,6 +111,11 @@ async function submit(): Promise<void> {
 </template>
 
 <style scoped>
+.town-players {
+  display: flex; align-items: center; gap: 10px; padding: 11px; margin: 0 0 4px; border-radius: 15px;
+  background: #e3f3e6; color: #2f5e52; font-size: 14px; font-weight: 600; line-height: 1.6;
+}
+.town-players b { flex: none; padding: 3px 10px; color: #fff; background: #1d6b60; border-radius: 12px; }
 .home-page{position:relative;isolation:isolate;min-height:100svh;max-width:none;margin:0;overflow:hidden;background:#e3edcd;color:#45644e}
 .home-background{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;z-index:-2;pointer-events:none}
 .home-page::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(180deg,#fff9e51a,transparent 45%)}
@@ -138,4 +153,56 @@ async function submit(): Promise<void> {
 @media(min-aspect-ratio:2/1){.home-create{min-height:54px}.home-action{padding-top:10px;padding-bottom:10px}}
 @media(max-width:600px) and (orientation:portrait){.home-page{background:linear-gradient(180deg,#f5efdc,#e3edcd 60%)}.home-background{height:52svh;object-position:center;mask-image:linear-gradient(#000 65%,transparent)}.home-toolbar{top:18px;right:18px}.home-menu{padding:34svh 20px 32px}.home-title{width:min(80vw,300px);margin-bottom:28px}.home-actions{width:min(100%,300px)}.home-recent{max-width:320px;margin-top:24px}.home-page::before{background:none}}
 @media(max-height:600px) and (orientation:landscape){.home-menu{padding-top:16svh}.home-title{width:260px;margin-bottom:24px}.home-action{min-height:44px;padding:8px 14px}.home-create{min-height:48px;font-size:18px}.home-actions{gap:8px}.home-recent{margin-top:16px}}
+.harbor-home .home-scene { position: absolute; inset: 0; z-index: -2; }
+.harbor-home .home-menu { width: 47%; padding: 8svh 12px 5svh; justify-content: center; }
+.harbor-home .home-title { width: min(37vw, 51svh, 492px); margin-bottom: clamp(22px, 4svh, 48px); filter: drop-shadow(0 8px 12px #21506e21); }
+.harbor-home .home-actions { width: min(100%, 347px); }
+.harbor-home .home-create svg { transform: none; }
+.harbor-home .home-create { position: relative; background: linear-gradient(#ffed94, #ffc153); color: #814010; }
+.harbor-home .home-watch { background: linear-gradient(#c6fbeb, #86e3d0); color: #155a5c; box-shadow: inset 0 2px 0 #fff, 0 4px 0 #328c91, 0 8px 16px #235f8926; }
+.harbor-home .home-recent-room, .harbor-home .home-toolbar :deep(.home-tool-button) { background: #fffdf1eb; }
+.harbor-home .home-menu { container-type: inline-size; }
+.harbor-home .home-recent { width: 100%; max-width: 520px; flex-wrap: nowrap; }
+.harbor-home .home-recent-room { min-width: 0; }
+.harbor-home .home-recent a { min-height: 33px; color: #235465; white-space: nowrap; justify-content: center; }
+@container (max-width: 342px) {
+  .harbor-home .home-recent a { gap: 3px; padding-inline: 9px 4px; }
+  .harbor-home .home-recent a span { display: none; }
+}
+@container (max-width: 291px) {
+  .harbor-home .home-recent a { flex-direction: column; gap: 0; padding-block: 4px; line-height: 1.25; }
+}
+@container (max-width: 510px) {
+  .harbor-home .home-recent:has(> :nth-child(3)) a { flex-direction: column; padding: 4px 2px 4px 11px; gap: 0; line-height: 1.25; }
+  .harbor-home .home-recent:has(> :nth-child(3)) a span { display: none; }
+}
+@media (max-aspect-ratio: 106/100) {
+  .harbor-home .home-menu { width: 100%; padding: max(56px, 8.1svh) 16px max(4.4svh, env(safe-area-inset-bottom)); }
+  .harbor-home .home-title { width: min(74vw, 29svh, 405px); margin-bottom: 0; }
+  .harbor-home .home-actions { margin-top: auto; }
+  .harbor-home .home-recent { margin-top: 20px; }
+}
+@media (max-width: 560px), (max-height: 560px) {
+  .home-toolbar { top: max(12px,env(safe-area-inset-top)); right: 12px; gap: 6px; }
+  .home-toolbar :deep(.home-tool-button) { width: auto; padding: 6px 10px; min-height: 36px; font-size: 12px; gap: 4px; }
+  .harbor-home .home-actions { width: min(100%, 312px); }
+}
+@media (max-height: 685px) {
+  .harbor-home .home-create { min-height: 46px; font-size: 17px; }
+  .harbor-home .home-action { padding: 8px; min-height: 43px; }
+  .harbor-home .home-recent { gap: 5px; margin-top: 14px; }
+  .harbor-home .home-actions { gap: 7px; }
+  .harbor-home .home-recent a { min-height: 27px; padding: 3px 5px 3px 8px; }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .harbor-home .home-menu { padding: 12px; }
+  .harbor-home .home-title { width: min(34vw, 51svh); margin-bottom: 14px; }
+  .harbor-home .home-action { padding: 6px 4px; gap: 5px; font-size: 13px; letter-spacing: 0; }
+  .harbor-home .home-create { font-size: 16px; }
+  .harbor-home .home-secondary-actions { gap: 7px; }
+}
+@media (max-width: 355px) {
+  .home-toolbar { right: 6px; gap: 4px; }
+  .home-toolbar :deep(.home-tool-button) { padding-inline: 7px; }
+}
 </style>

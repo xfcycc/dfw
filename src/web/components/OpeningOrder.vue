@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
 import type { PublicPlayer } from '../../shared/types';
+import { seatName } from '../town/labels';
 import { playSound } from '../audio';
 import CharacterPawn from './CharacterPawn.vue';
 import Modal from './Modal.vue';
 
-const props = defineProps<{ players: PublicPlayer[]; turnOrder: string[]; ownId?: string; elapsed: number; animated: boolean }>();
+const props = defineProps<{ players: PublicPlayer[]; turnOrder: string[]; ownId?: string; elapsed: number; animated: boolean; town?: boolean }>();
 // 模板只读取离散的演出状态，避免计时刷新打断 TransitionGroup 的归位动画。
 const dealing = computed(() => props.animated && props.elapsed < 650);
 const shuffling = computed(() => props.animated && props.elapsed >= 650 && props.elapsed < 1550);
@@ -32,7 +33,8 @@ watch(() => {
 </script>
 
 <template>
-  <Modal title="开场抽签 · 行动顺序" hide-heading close-disabled wide panel-class="opening-order-modal">
+  <Modal title="开场抽签 · 行动顺序" hide-heading close-disabled wide
+    :mount-to="town ? '#town-stage' : undefined" :panel-class="town ? 'opening-order-modal town-opening' : 'opening-order-modal'">
     <div class="opening-order" :class="{ 'is-dealing': dealing, 'is-shuffling': shuffling, 'is-settled': settled, 'is-departing': departing }">
       <header class="opening-heading">
         <span class="opening-eyebrow">奇迹大陆 · 开场抽签</span>
@@ -49,13 +51,13 @@ watch(() => {
           </div>
           <div class="opening-player">
             <CharacterPawn :avatar-id="player.avatarId" :color="player.color" />
-            <strong>{{ player.name }}</strong>
+            <strong :title="player.name">{{ town ? seatName(player) : player.name }}</strong>
             <span class="opening-seat-label">{{ player.id === ownId ? '你' : player.botDifficulty ? '机器人' : '玩家' }}<template v-if="index < revealedCount"> · 第 {{ rank(player.id) }} 位</template></span>
           </div>
         </li>
       </TransitionGroup>
       <div class="opening-announcement" role="status" aria-live="polite">
-        <template v-if="departing && first"><span class="opening-star" aria-hidden="true">✦</span><strong :style="{ color: first.color }">{{ first.name }}</strong><span>，率先出发！</span></template>
+        <template v-if="departing && first"><span class="opening-star" aria-hidden="true">✦</span><strong :style="{ color: first.color }">{{ town ? seatName(first) : first.name }}</strong><span>，率先出发！</span></template>
         <template v-else>{{ settled ? '行动队列已就位' : '每人一张号码牌，即将揭晓…' }}</template>
       </div>
     </div>

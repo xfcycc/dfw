@@ -6,9 +6,9 @@ import { imageUrl } from '../image-assets';
 import { computed, nextTick, onBeforeUnmount, provide, ref, shallowRef, watch } from 'vue';
 import { mapTargetKey, type MapTargetRequest } from '../composables/useMapTarget';
 import { useRoute } from 'vue-router';
-import { isKamui, hasPropertyEffects, baseRentFor, connectedRentPercent, ITEMS, landingRentFor, mapLength, MAP_SIZES, mortgageValue, propertyLiquidationValue, redeemCost, rentFor, ruleMoney, startCards } from '../../shared/rules';
+import { isKamui, hasPropertyEffects, baseRentFor, connectedRentPercent, districtName, ITEMS, landingRentFor, mapLength, MAP_SIZES, RULES, mortgageValue, propertyLiquidationValue, propertyValue, redeemCost, ruleMoney, startCards } from '../../shared/rules';
 import { BOT_DIFFICULTY_LABELS, type BotDifficulty, type Card, type ChatReference, type MapSize, type Tile } from '../../shared/types';
-import { readSession, useGameStore } from '../stores/game';
+import { readSession, useGameStore, type CardReveal as Reveal } from '../stores/game';
 import { useTurnSound } from '../composables/useTurnSound';
 import { playSound } from '../audio';
 import AudioSettings from '../components/AudioSettings.vue';
@@ -21,6 +21,12 @@ import ChibiLettering from '../components/ChibiLettering.vue';
 import ReadyIcon from '../components/ReadyIcon.vue';
 import Logo from '../components/Logo.vue';
 import Board from '../components/Board.vue';
+import TownDock from '../components/TownDock.vue';
+import TownBill from '../components/TownBill.vue';
+import TownWelcome from '../components/TownWelcome.vue';
+import { seatName } from '../town/labels';
+import type { TileAnchor } from '../town/camera';
+import { useBoardView } from '../town/preference';
 import PanelFrame from '../components/PanelFrame.vue';
 import FitPanel from '../components/FitPanel.vue';
 import Modal from '../components/Modal.vue';
@@ -32,7 +38,7 @@ import PropertyArt from '../components/PropertyArt.vue';
 import PropertyEffects from '../components/PropertyEffects.vue';
 import { TILE_CARDS, PLAYER_CARDS } from '../card-targets';
 import { RESPONSE_CARDS } from '../anime-cards';
-import { cardEffect } from '../card-summary';
+import { cardEffect, cardSummary } from '../card-summary';
 import CardTargetPicker from '../components/CardTargetPicker.vue';
 import ContentCard from '../components/ContentCard.vue';
 import HandSlots from '../components/HandSlots.vue';
@@ -59,6 +65,7 @@ import '../modern-room.css';
 import '../lobby-room.css';
 import '../responsive-room.css';
 import '../desktop-room.css';
+import '../town/layout.css';
 
 const props = withDefaults(defineProps<{ spectator?: boolean }>(), { spectator: false });
 const route = useRoute();
@@ -96,7 +103,8 @@ const selectedCardCopy = computed(() => {
   const card = selectedCard.value;
   if (!card) return null;
   const fallback = ITEMS[card.kind].description;
-  return { description: card.description ?? fallback, effect: cardEffect(card) };
+  const description = card.description ?? fallback, effect = cardEffect(card);
+  return { story: description !== effect ? description : '', effect };
 });
 const tradeEditorVersion = ref(0);
 const tradeEditor = ref<InstanceType<typeof TradeEditor>>();
@@ -108,6 +116,12 @@ const mapConfirmOpen = ref(false);
 const fieldMapRequest = shallowRef<MapTargetRequest | null>(null);
 const fieldMapOptions = computed(() => fieldMapRequest.value?.options() ?? []);
 const fieldMapSelected = computed(() => fieldMapRequest.value?.selected() ?? []);
+const fieldMapHint = computed(() => {
+  const field = fieldMapRequest.value;
+  if (!field || !town.value) return field?.label;
+  const count = field.multiple ? ' · 已选 ' + fieldMapSelected.value.length + '，再点取消' : '';
+  return field.label + ' · ' + fieldMapOptions.value.length + ' 处可选' + count;
+});
 provide(mapTargetKey, {
   /** 输入字段的实时候选与回填方法，收起表单并聚焦合法地图目标，无返回值。 */
   async open(request: MapTargetRequest): Promise<void> {
@@ -125,9 +139,15 @@ const selectedCardTurn = ref('');
 const mapView = ref<HTMLElement>();
 const dashboardView = ref<HTMLElement>();
 const savedLayout = ref(localStorage.getItem('dfw:room-layout'));
-const classicLayout = computed(() => savedLayout.value === null
+const { town, setTown } = useBoardView();
+/** 无入参，图形环境异常时仅在本次房间内回退，无返回值。 */
+function townUnavailable(): void {
+  town.value = false;
+  game.notify('3D 棋盘暂时不可用，已切回平面地图');
+}
+const classicLayout = computed(() => !town.value && (savedLayout.value === null
   ? !props.spectator && window.matchMedia('(pointer: coarse)').matches
-  : savedLayout.value === 'classic');
+  : savedLayout.value === 'classic'));
 /** 无入参，切换布局并记住本机偏好，不改变对局或当前行动，无返回值。 */
 function toggleLayout(): void {
   savedLayout.value = classicLayout.value ? 'single' : 'classic';
@@ -136,11 +156,13 @@ function toggleLayout(): void {
 const mobileQuery = window.matchMedia('(max-width: 1100px), (max-height: 579px), (pointer: coarse)');
 const singleMobileViewport = ref(mobileQuery.matches);
 const mobileViewport = computed(() => singleMobileViewport.value);
+// 矮竖屏同时显示聊天时棋盘不足 300 像素。进房先展开地图，此后保留玩家自己的选择。
+const expandedTown = ref(window.matchMedia('(orientation: portrait) and (max-height: 700px)').matches);
 const spectatorMode = ref<'follow' | 'landscape'>('landscape');
 const spectatorFollowing = computed(() => props.spectator && spectatorMode.value === 'follow');
 const detachedDashboard = computed(() => spectatorFollowing.value || !props.spectator && mobileViewport.value);
 const desktopViewport = ref({ width: window.innerWidth, height: window.innerHeight });
-const desktopScale = computed(() => !isGameSession.value || props.spectator || detachedDashboard.value ? 1 : Math.min(1, desktopViewport.value.width / 1920, desktopViewport.value.height / 900));
+const desktopScale = computed(() => town.value || !isGameSession.value || props.spectator || detachedDashboard.value ? 1 : Math.min(1, desktopViewport.value.width / 1920, desktopViewport.value.height / 900));
 /** 无入参，按窗口可用宽高更新两种桌面布局和弹框的比例，无返回值。 */
 function resizeDesktopViewport(): void { desktopViewport.value = { width: window.innerWidth, height: window.innerHeight }; }
 window.addEventListener('resize', resizeDesktopViewport);
@@ -155,7 +177,27 @@ mobileQuery.addEventListener('change', updateMobileViewport);
 onBeforeUnmount(() => mobileQuery.removeEventListener('change', updateMobileViewport));
 const selectedDefense = ref('');
 const selectedTile = ref<Tile | null>(null);
+const tilePoint = ref<TileAnchor>();
+watch(selectedTile, tile => { if (!tile) tilePoint.value = undefined; });
+const rankingOpen = ref(false);
 const recordMode = ref<'live' | 'history'>('live');
+const townChatPending = ref(false);
+const feedHidden = computed(() => town.value && detachedDashboard.value && !props.spectator && expandedTown.value
+  && desktopViewport.value.height >= desktopViewport.value.width);
+// 收起动态时保留新聊天提示。初次进房、恢复存档和新一局不把历史消息标为未读。
+watch([() => game.room, feedHidden], ([room, hidden], [before, wasHidden]) => {
+  if (!hidden || !wasHidden || !room || !before || room.gameId !== before.gameId || room.recoveryPending) {
+    townChatPending.value = false;
+    return;
+  }
+  const message = room.logs.find(entry => entry.type === 'chat' && entry.actorId !== game.me?.id);
+  if (message && !before.logs.some(entry => entry.id === message.id)) townChatPending.value = true;
+});
+/** 无入参，展开或收起棋盘下方的动态区，有新聊天时优先展示实时记录，无返回值。 */
+function toggleTownFeed(): void {
+  if (townChatPending.value) recordMode.value = 'live';
+  expandedTown.value = !expandedTown.value;
+}
 const board = ref<InstanceType<typeof Board>>();
 const canChat = computed(() => !props.spectator && !!game.me && game.connection === 'online' && !game.busy && !game.room?.recoveryPending);
 watch(() => game.room?.status, status => { if (status) void preloadChatEmojis(); }, { immediate: true });
@@ -169,6 +211,10 @@ async function sendChat(message: string, references: ChatReference[]): Promise<b
 /** 输入被引用的地块编号，电脑强调地块，手机将地图视野定位到该处，无返回值。 */
 function locateChatTile(id: number): void { board.value?.referenceTile(id, mobileViewport.value); }
 const boardAnimating = ref(false);
+// 地契跟随桌面点位。进动画或切换布局时清掉旧锚点，避免挡住下一段演出。
+watch([town, mobileViewport, () => !!game.cardReveals.length, boardAnimating], () => {
+  if (tilePoint.value) selectedTile.value = null;
+});
 const activityPresenting = ref(false);
 const rouletteRevealing = ref(false);
 const activityPaused = computed(() => boardAnimating.value || game.settling);
@@ -216,19 +262,47 @@ async function inviteFriends(): Promise<void> {
   await game.copy(`🎲 来和我一起玩《大富翁-奇迹大陆》！\n掷骰、买地、建房、收租，看看谁能成为大富翁！\n房间号：${code.value}\n点击链接加入：${origin}/room/${code.value}`);
 }
 const owned = computed(() => game.room?.board.filter(tile => tile.ownerId === game.me?.id) ?? []);
-const allReady = computed(() => !!game.room && game.room.players.length >= 2 && game.room.players.every(player => player.ready && player.online));
+const allReady = computed(() => !!game.room && game.room.players.length >= RULES.minPlayers && game.room.players.every(player => player.ready && player.online));
+const lobbyStatus = computed(() => {
+  const players = game.room?.players ?? [];
+  if (players.length < RULES.minPlayers) return '还差 ' + (RULES.minPlayers - players.length) + ' 人';
+  if (allReady.value) return game.isHost ? '可以出发了' : '等待房主开始';
+  const waiting = players.filter(p => !p.ready || !p.online);
+  if (waiting.length === 1 && waiting[0].id === game.me?.id) return '等你准备';
+  return '等 ' + waiting.length + ' 人准备';
+});
+/** 无入参，空位和难度面板共用当前难度与原有加人操作。 */
+function addBot(): void { game.act({ type: 'addBot', botDifficulty: botDifficulty.value }); }
+/** 从房间的公开行动顺序生成定位栏，不按资产或玩家加入时间重排。 */
+const winner = computed(() => game.room?.players.find(p => p.id === game.room?.winnerId));
+const showHand = computed(() => !town.value || !game.me?.bankrupt && (game.room?.status !== 'finished' || handCount.value > 0));
+const turnSeats = computed(() => {
+  const room = game.room;
+  return room?.turnOrder.map(id => room.players.find(player => player.id === id)).filter(player => !!player) ?? [];
+});
 const previewPlayers = computed(() => Math.max(2, game.room?.players.length ?? 2));
 const canPlay = computed(() => !props.spectator && !boardAnimating.value && (!game.room?.activity || game.room.activity.stage === 'payment') && game.canAct && game.canDecide && !game.room?.tradePending);
 const choice = computed(() => game.privateData?.choice?.id === game.room?.pending?.id ? game.privateData?.choice : null);
 const remoteConstructionChoice = computed(() => choice.value?.type === 'construction_remote');
-const choiceTitle = computed(() => remoteConstructionChoice.value ? '基建轮班 · 远程升级' : choice.value?.type === 'opening_land' ? '开局购地保底' : choice.value?.content?.name ?? '处理当前选择');
+const choiceTitle = computed(() => {
+  if (remoteConstructionChoice.value) return '基建轮班 · 远程升级';
+  if (choice.value?.type === 'opening_land') return '开局购地保底';
+  if (town.value && choice.value?.type === 'anime_rewind') return '这次要重掷吗？';
+  if (town.value && choice.value?.type === 'hand_limit') return '选择要保留的手牌';
+  return choice.value?.content?.name ?? '处理当前选择';
+});
 watch([modal, () => choice.value?.id, () => selectedCard.value?.id], () => { fieldMapRequest.value = null; });
 const defenseCards = computed(() => game.privateData?.hand.filter(card => !game.privateData?.disabledCardIds?.includes(card.id) && (card.kind === 'halfPayment' || card.kind === 'immunity' && payment.value?.type === 'rent')) ?? []);
 const defenseOptions = computed(() => [{ value: '', label: '不使用道具' }, ...defenseCards.value.map(card => ({ value: card.id, label: card.name ?? ITEMS[card.kind].name }))]);
 const pendingTile = computed(() => game.room?.board[game.room.pending?.tileId ?? -1]);
 const payment = computed(() => game.room?.pending?.type === 'rent' || game.room?.pending?.type === 'debt' ? game.room.pending : null);
+const creditor = computed(() => game.room?.players.find(player => player.id === payment.value?.creditorId));
+const creditorName = computed(() => creditor.value?.name ?? '银行');
+const bill = computed(() => town.value && payment.value ? {
+  payment: payment.value, tile: pendingTile.value, creditor: creditor.value, cash: game.me?.cash ?? 0,
+} : null);
 const soulRingAvailable = computed(() => payment.value?.type === 'rent' && payment.value.amount > 0 && !payment.value.defenseResolved && (game.privateData?.soulRingRemaining ?? 0) > 0);
-const creditorName = computed(() => game.room?.players.find(player => player.id === payment.value?.creditorId)?.name ?? '银行');
+const noDefense = computed(() => town.value && !defenseCards.value.length && !soulRingAvailable.value);
 const canTrade = computed(() => !drafting.value && canPlay.value && game.room?.pending?.type !== 'choice' && (!payment.value || payment.value.defenseResolved) && (['pre_roll', 'manage'].includes(game.room?.phase ?? '') || !!payment.value?.creditorId));
 /** 根据现金及本人地产的最高银行变现能力，返回可偿债金额；与服务端清算校验一致。 */
 const liquidationValue = computed(() => (game.me?.cash ?? 0) + owned.value.reduce((sum, tile) => sum + (isKamui(tile) ? 0 : propertyLiquidationValue(tile, game.room?.economy)), 0));
@@ -238,24 +312,82 @@ const archiveCode = computed(() => game.privateData?.archiveCode ?? game.session
 const latestLog = computed(() => game.room?.logs[0]);
 const canRoll = computed(() => !drafting.value && canPlay.value && !game.room?.recoveryPending && game.room?.status === 'playing' && game.room?.phase === 'pre_roll' && !game.room?.pending);
 const isGameSession = computed(() => !!game.room && game.room.status !== 'lobby');
+// 对局中的决策和演出使用同一块地图，未进局时的表单仍随页面打开。
+const townStage = computed(() => town.value && isGameSession.value ? '#town-stage' : undefined);
+const townReplay = shallowRef<Reveal>();
+const revealPaused = computed(() => game.opening || boardAnimating.value || game.settling && !game.settlementRevealing || activityPresenting.value || rouletteRevealing.value);
+// 只描述正在展示的牌，下一张可能是尚未翻开的私人补给。
+const townPresentation = computed(() => {
+  if (!town.value) return;
+  if (game.opening) return '抽签结束后按号码依次行动';
+  if (revealPaused.value) return;
+  const card = townReplay.value ?? game.cardReveals[0];
+  if (!card) return;
+  if (townReplay.value) return '回看 · ' + card.content.name;
+  if (card.mode === 'play') return '使用道具 · ' + card.content.name;
+  if (card.content.kind || card.content.pool === 'card') return '获得道具 · ' + card.content.name;
+  return (card.content.pool === 'chance' ? '机会 · ' : '财富 · ') + card.content.name;
+});
+/** 输入动态或历史中的公开卡牌，返回是否由地图接管回看。实时演出优先。 */
+provide('replayTownCard', (card: Reveal) => {
+  if (!town.value || !isSingleScreen.value) return false;
+  if (boardAnimating.value || game.opening || game.cardReveals.length) game.notify('演出结束后可以回看这张牌');
+  else townReplay.value = card;
+  return true;
+});
+watch([town, boardAnimating, () => game.cardReveals.length, () => game.room?.gameId, () => game.room?.activity, modal], () => {
+  townReplay.value = undefined;
+});
 const isLobby = computed(() => game.room?.status === 'lobby');
 const isSingleScreen = computed(() => isGameSession.value && !game.room?.recoveryPending);
 /** 输入房间缩放比例，同步传送到 body 的弹框尺寸，无返回值。 */
 watch(desktopScale, scale => document.body.style.setProperty('--room-scale', String(scale)), { immediate: true });
 onBeforeUnmount(() => document.body.style.removeProperty('--room-scale'));
 const hasCentralDecision = computed(() => !game.opening && !game.settling && game.canDecide && !game.room?.tradePending && !!game.room?.pending);
-const decisionTitle = computed(() => payment.value ? '选择支付方式' : choice.value ? choice.value.content?.name ?? '处理当前选择' : game.room?.pending?.type === 'choice' ? '处理当前选择' : game.room?.phase === 'buy' ? '购买地产' : '升级建筑');
-const decisionKey = computed(() => hasCentralDecision.value && !game.cardReveals.length && !rouletteRevealing.value ? `${game.room?.roomId}:${game.room?.gameId}:${game.room?.pending?.id ?? game.room?.turnNumber}:${game.room?.pending?.type}:${game.room?.pending?.tileId}` : '');
+// 翻牌收起后还可能有地图传送、攻击或重掷。按棋盘的实际结束信号展示落地决策，避免特效盖住账单。
+const decisionReady = computed(() => !game.opening && !game.settling && !game.cardReveals.length
+  && (!town.value || !boardAnimating.value && !rouletteRevealing.value));
+const returnToBill = computed(() => !!bill.value && hasCentralDecision.value && decisionReady.value);
+const decisionTitle = computed(() => payment.value ? (bill.value && payment.value.type === 'rent' ? '支付房租' : '选择支付方式') : choice.value ? choice.value.content?.name ?? '处理当前选择' : game.room?.pending?.type === 'choice' ? '处理当前选择' : game.room?.phase === 'buy' ? '购买地产' : '升级建筑');
+const decisionKey = computed(() => hasCentralDecision.value && decisionReady.value && !rouletteRevealing.value ? `${game.room?.roomId}:${game.room?.gameId}:${game.room?.pending?.id ?? game.room?.turnNumber}:${game.room?.pending?.type}:${game.room?.pending?.tileId}` : '');
 const handCount = computed(() => game.privateData?.hand.length ?? 0);
 /** 根据桌面布局与手牌数量返回当前页，每页三张；移动端保留完整手牌。 */
 const pagedHand = computed(() => !classicLayout.value && isSingleScreen.value && !props.spectator && !detachedDashboard.value);
+const phoneHand = computed(() => town.value && detachedDashboard.value && !props.spectator);
 const handPage = ref(0);
-const handPages = computed(() => Math.max(2, Math.ceil(handCount.value / 3)));
+const handPages = computed(() => Math.max(town.value ? 1 : 2, Math.ceil(handCount.value / 3)));
 const visibleHand = computed(() => pagedHand.value ? game.privateData?.hand.slice(handPage.value * 3, handPage.value * 3 + 3) : game.privateData?.hand);
+const peekId = ref('');
+/** 输入手牌与指针或焦点事件，桌面悬停和键盘聚焦时预览，无返回值。 */
+function peekCard(card: Card, event: PointerEvent | FocusEvent): void {
+  if (!town.value || !pagedHand.value) return;
+  if (event instanceof PointerEvent ? event.pointerType === 'mouse' : (event.currentTarget as Element).matches(':focus-visible')) peekId.value = card.id;
+}
+const handPeek = computed(() => town.value && pagedHand.value && !modal.value
+  ? visibleHand.value?.find(card => card.id === peekId.value) : undefined);
+// 切换棋盘、对局或手牌页时，不把上个视图的卡片预览带过来。
+watch([town, detachedDashboard, () => game.room?.gameId], () => { rankingOpen.value = false; });
+watch([visibleHand, modal], () => { peekId.value = ''; });
 /** 输入剩余页数，卡牌减少时将页码收回有效范围，无返回值。 */
 watch(handPages, pages => { handPage.value = Math.min(handPage.value, pages - 1); });
 
 const liveSelectedTile = computed(() => selectedTile.value ? game.room?.board[selectedTile.value.id] : null);
+// 显示棋盘顺序距离，和数格工具一致，不预测路障、传送门或卡牌结果。
+const tileDistance = computed(() => {
+  const room = game.room, tile = liveSelectedTile.value;
+  if (!room || !tile) return;
+  const actor = room.players.find(player => player.id === room.turnOrder[room.turnIndex]);
+  if (!actor) return;
+  const steps = (tile.id - actor.position + room.board.length) % room.board.length;
+  const who = actor.id === game.me?.id ? '你' : seatName(actor);
+  return steps ? who + '顺行 ' + steps + ' 格' : who + '在这里';
+});
+const townInspection = computed(() => {
+  if (!town.value) return;
+  if (liveSelectedTile.value) return liveSelectedTile.value.id;
+  if (mapTargeting.value && mapConfirmOpen.value) return targetTileId.value ?? undefined;
+  if (decisionReady.value && (modal.value === 'decision' || modal.value === 'defense')) return pendingTile.value?.id;
+});
 const selectedFlagOwner = computed(() => game.room?.board[0]?.type === 'supply' && liveSelectedTile.value
   ? game.room.players.find(p => !p.bankrupt && p.startPosition === liveSelectedTile.value!.id) : undefined);
 const selectedTileOwner = computed(() => game.room?.players.find(player => player.id === liveSelectedTile.value?.ownerId));
@@ -269,11 +401,37 @@ const canManageSelectedProperty = computed(() => {
 const turnIdentity = computed(() => `${game.room?.roomId ?? code.value}:${game.room?.gameId}:${game.room?.turnNumber}`);
 /** 根据普通主动次数和卍解剩余额度，返回当前是否可以准备使用手牌。 */
 const canPrepareCard = computed(() => !game.opening && !game.room?.activity && !boardAnimating.value && !game.settling && !props.spectator && game.room?.status === 'playing' && game.isMyTurn && game.room.phase === 'pre_roll' && !game.room.pending && !game.room.tradePending && (!game.privateData?.activeCardUsed || game.privateData?.bankaiActive && (game.privateData.bankaiRemaining ?? 0) > 0));
-const drafting = computed(() => !!selectedCard.value && selectedCardActive.value);
+/** 输入本人手牌，只使用私人快照中已有的禁用标记，返回是否在立体手牌栏标注受限。 */
+function restricted(card: Card): boolean {
+  return town.value && !!game.privateData?.disabledCardIds?.includes(card.id);
+}
+/** 输入本人卡牌，依据手牌数量提示已有的弃牌消耗，不改变出牌许可或判定。 */
+function handCost(card: Card): string {
+  if (!town.value) return '';
+  if (card.kind === 'fusion' && handCount.value < 3) return '还需 ' + (3 - handCount.value) + ' 张手牌作为融合材料。';
+  if ((card.kind === 'recycle' || card.kind === 'createBuild') && handCount.value === 1) return '还需 1 张其他手牌用于弃置，建议先保留这张牌。';
+  return '';
+}
+/** 输入手牌，返回受限、材料或响应时机的角标，普通主动牌留空。 */
+function handBadge(card: Card): string {
+  if (!town.value) return '';
+  if (restricted(card)) return '受限';
+  if (handCost(card)) return '缺材料';
+  return RESPONSE_CARDS.includes(card.kind) && card.kind !== 'deathReturn' ? '响应' : '';
+}
+const drafting = computed(() => !!selectedCard.value && selectedCardActive.value && !restricted(selectedCard.value));
 const mapChoice = computed(() => choice.value && ['free_upgrade', 'full_upgrade', 'self_destroy', 'opponent_destroy'].includes(choice.value.type) ? choice.value : null);
 const targetKind = computed(() => mapChoice.value ? 'tile' : drafting.value && TILE_CARDS.includes(selectedCard.value!.kind) ? 'tile' : drafting.value && PLAYER_CARDS.includes(selectedCard.value!.kind) ? 'player' : null);
+const foldCardStory = computed(() => town.value && mobileViewport.value && drafting.value && !!targetKind.value);
 const targeting = computed(() => targetKind.value !== null && (modal.value === 'card' || modal.value === 'choice'));
 const mapTargeting = computed(() => mapPicking.value && targeting.value && targetKind.value === 'tile' && !game.settling && !game.cardReveals.length);
+// 竖屏地图点选临时借用聊天区。回到列表、取消或出牌后恢复原来的布局。
+watch(() => mapTargeting.value || !!fieldMapRequest.value, (picking, _, onCleanup) => {
+  if (!picking || !town.value || expandedTown.value || !detachedDashboard.value ||
+    desktopViewport.value.width > desktopViewport.value.height) return;
+  expandedTown.value = true;
+  onCleanup(() => { expandedTown.value = false; });
+});
 const eligibleTiles = computed(() => targetKind.value === 'tile' ? game.room?.board.filter(tile => !tileReason(tile)).map(tile => tile.id) ?? [] : []);
 /** 输入当前牌型及公开玩家，返回满足闷棍前后三格、暗影步前后六格、上限与服刑规则的目标。 */
 const eligiblePlayers = computed(() => targetKind.value === 'player' ? game.room?.players.filter(player => {
@@ -373,17 +531,32 @@ watch([eligibleTiles, eligiblePlayers], () => {
 });
 /** 输入窗口及目标类型，离开目标选择流程时恢复普通地图，无返回值。 */
 watch([modal, targetKind], () => { if (!targeting.value || targetKind.value !== 'tile') mapPicking.value = false; });
+// 收起地图弹窗后，摘要仍说明正在处理的地块和金额。按钮只重新打开选择，不直接扣款。
+const pendingReminder = computed(() => {
+  const pending = game.room?.pending;
+  if (!town.value || !pending || !hasCentralDecision.value) return;
+  if (pending.type === 'choice') return { text: choiceTitle.value, action: '继续选择' };
+  const tile = pendingTile.value?.name ?? '地产';
+  const price = '¥' + pending.amount.toLocaleString();
+  if (pending.type === 'buy') return { text: '购买' + tile + ' · ' + price, action: '购地选项' };
+  if (pending.type === 'upgrade') return { text: '升级' + tile + ' · ' + price, action: '升级选项' };
+  const fee = pending.type === 'rent' ? tile + '房租' : '待付费用';
+  return { text: fee + ' · ' + price, action: '查看账单' };
+});
 const actionStatus = computed(() => {
   if (game.connection !== 'online') return '正在连接';
   if (game.room?.pausedReason) return '等待重连';
   if (game.room?.status === 'finished') return '本局结束';
+  if (town.value && game.busy) return '处理中…';
   if (game.room?.tradePending) return '交易中';
   if (game.room?.activity && game.room.activity.stage !== 'payment') return '角落活动进行中';
   if (drafting.value) return '准备出牌';
+  if (pendingReminder.value) return pendingReminder.value.text;
   if (game.room?.pending?.type === 'choice') return game.canDecide ? '需要你确认' : '等待选择';
   if (game.room?.pending && game.canDecide) return '需要你确认';
+  if (town.value && canRoll.value && game.me?.blueBindTurns) return '蓝银缠绕 · 本回合跳过移动';
   if (canRoll.value) return '轮到你了';
-  const labels: Record<string, string> = { pre_roll: '准备掷骰', buy: '购买地产', upgrade: '升级建筑', rent: '支付路费', debt: '处理费用', manage: '管理资产' };
+  const labels: Record<string, string> = { pre_roll: '准备掷骰', buy: '购买地产', upgrade: '升级建筑', rent: town.value ? '支付房租' : '支付路费', debt: '处理费用', manage: '管理资产' };
   return labels[game.room?.phase ?? 'pre_roll'] ?? '等待行动';
 });
 
@@ -428,6 +601,12 @@ function openDecision(): void {
   void switchTargetMode(false);
   modal.value = choice.value ? 'choice' : payment.value && !payment.value.defenseResolved ? 'defense' : 'decision';
 }
+/** 无入参，离开资产或报价时回到本人尚未处理的账单，不替玩家确认支付，无返回值。 */
+function closeFinance(): void {
+  if (modal.value === 'trade') tradeEditorVersion.value++;
+  if (returnToBill.value) openDecision();
+  else modal.value = null;
+}
 /** 输入本人收到的报价 ID，新报价打开交易弹窗，同一报价同步不重复打开；结束后收起窗口。 */
 watch(() => !props.spectator && game.privateData?.trade?.toId === game.me?.id ? game.privateData?.trade?.id : null, (id, previousId) => {
   if (id && id !== previousId) { selectedTile.value = null; modal.value = 'trade'; }
@@ -438,7 +617,7 @@ onBeforeUnmount(() => { entryGeneration++; game.disconnect(); });
 /** 输入区域标识，打开对应弹窗或滚动到已展示的区域，不切换主体内容。 */
 async function openWorkbench(section: 'assets' | 'trade' | 'choice' | 'history'): Promise<void> {
   if (section === 'trade' || section === 'choice' || section === 'assets') { modal.value = section; return; }
-  if (section === 'history') recordMode.value = 'history';
+  if (section === 'history') { rankingOpen.value = false; recordMode.value = 'history'; }
   await nextTick();
   (detachedDashboard.value ? dashboardView.value : mapView.value)?.querySelector('.dashboard-records')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
@@ -507,6 +686,11 @@ function chooseCard(card: Card): void {
 function clearCard(): void { submittingCard.value = false; selectedCard.value = null; selectedCardActive.value = false; selectedTarget.value = ''; selectedSecondTarget.value = ''; mapPicking.value = false; if (modal.value === 'card') modal.value = null; }
 /** 输入成功使用的牌型，免费升级及风险道具接续服务端选择，其他道具结束选牌。 */
 function cardUsed(kind: Card['kind']): void { clearCard(); if (choice.value?.type.startsWith('construction_') || choice.value?.type.startsWith('cross_')) { modal.value = 'choice'; return; } if (['bankai', 'recycle', 'discover', 'projection'].includes(kind) && choice.value) { modal.value = 'choice'; return; } if (['freeUpgrade', 'fullUpgrade'].includes(kind) && ['free_upgrade', 'full_upgrade'].includes(choice.value?.type ?? '') || kind === 'gamble' && choice.value?.type === 'gamble') modal.value = 'choice'; }
+/** 无入参，取消选牌时在小屏回到手牌列表，方便重选。提交成功仍直接回到棋盘。 */
+function cancelSelection(): void {
+  clearCard();
+  if (phoneHand.value && !modal.value) openMobileWorkbench('cards');
+}
 /** 输入目标标识和玩家槽位，按原规则更新选择；确认按钮才发送命令。 */
 function selectDialogTarget(id: string, slot: 1 | 2 = 1): void {
   if (targetKind.value === 'tile') { const tile = game.room?.board[Number(id)]; if (tile) selectTile(tile); }
@@ -526,8 +710,14 @@ async function switchTargetMode(picking: boolean): Promise<void> {
 }
 /** 无入参，关闭地图确认框后继续点选，列表模式收起窗口，无返回值。 */
 function closeTargetPicker(): void { if (mapPicking.value) void switchTargetMode(true); else modal.value = null; }
-/** 输入地图地块，选择合法目标或打开普通地块详情，不提交游戏命令。 */
-function selectTile(tile: Tile): void {
+/** 无入参，点选途中回到列表保留当前目标，收起选牌窗口后也能从主按钮继续。 */
+function resumeDecision(): void {
+  if (mapTargeting.value) { void switchTargetMode(false); return; }
+  if (drafting.value) { modal.value = 'card'; return; }
+  openDecision();
+}
+/** 输入地图地块、可选的地图内点击坐标，选择目标或打开地契，不提交游戏命令。 */
+function selectTile(tile: Tile, point?: TileAnchor): void {
   if (fieldMapRequest.value) {
     if (!fieldMapOptions.value.some(option => option.id === tile.id)) { game.notify('该地块不在当前字段的可选范围内，请选择高亮地块。'); return; }
     if (game.canAct) {
@@ -537,7 +727,11 @@ function selectTile(tile: Tile): void {
     }
     return;
   }
-  if (!targeting.value) { selectedTile.value = tile; return; }
+  if (!targeting.value) {
+    tilePoint.value = town.value && !mobileViewport.value ? point : undefined;
+    selectedTile.value = tile;
+    return;
+  }
   if (targetKind.value === 'player') { game.notify('正在使用玩家道具，请点击排行榜的玩家姓名或头像。'); return; }
   const reason = tileReason(tile);
   if (reason) { game.notify(reason); return; }
@@ -556,25 +750,47 @@ function selectPlayer(id: string): void {
 async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({ type: 'setMapSize', mapSize }); }
 </script>
 <template>
-  <div class="room-page modern-room" :class="{ 'spectator-page': spectator, 'spectator-follow': spectatorFollowing, 'spectator-landscape': spectator && !spectatorFollowing, 'game-session': isGameSession, 'single-screen': isSingleScreen, 'lobby-room': isLobby, 'detached-dashboard': detachedDashboard, 'classic-layout': classicLayout, 'desktop-single-screen': !classicLayout && isSingleScreen && !spectator && !detachedDashboard }" :style="{ '--desktop-scale': desktopScale, '--town-background': `url(${imageUrl('/images/board/town-background.png')})`, '--holiday-background': holidayTheme ? `url(${holidayTheme.background})` : undefined }">
-    <img v-if="isLobby" class="lobby-background" :src="holidayTheme?.background || imageUrl('/images/lobby-cottage.png')" alt="" fetchpriority="high" />
+  <div class="room-page modern-room" :class="{ 'town-session': town && isGameSession, 'spectator-page': spectator, 'spectator-follow': spectatorFollowing, 'spectator-landscape': spectator && !spectatorFollowing, 'game-session': isGameSession, 'single-screen': isSingleScreen, 'lobby-room': isLobby, 'harbor-room': isLobby && town && !holidayTheme, 'detached-dashboard': detachedDashboard, 'classic-layout': classicLayout, 'desktop-single-screen': !classicLayout && isSingleScreen && !spectator && !detachedDashboard }" :style="{ '--desktop-scale': desktopScale, '--town-background': `url(${imageUrl('/images/board/town-background.png')})`, '--holiday-background': holidayTheme ? `url(${holidayTheme.background})` : undefined }">
+    <img v-if="isLobby && (!town || holidayTheme)" class="lobby-background" :src="holidayTheme?.background || imageUrl('/images/lobby-cottage.png')" alt="" fetchpriority="high" />
     <HolidayDecorations />
     <header class="site-header room-header immersive-header">
       <RouterLink :to="{ path: '/', query: route.query.holidayPreview === undefined ? {} : { holidayPreview: route.query.holidayPreview } }" aria-label="返回首页"><span v-if="isLobby" class="lobby-back">← 返回小镇</span><Logo v-else /></RouterLink>
       <button class="room-tag" aria-label="复制房间号" @click="game.copy(code)">房间 <strong>{{ code }}</strong></button>
+      <nav v-if="town && isGameSession && game.room && !spectator && !game.opening" class="town-seats" aria-label="行动顺序，点击定位玩家">
+        <button v-for="player in turnSeats" :key="player.id" type="button" :style="{ '--seat': player.color }"
+          :disabled="player.bankrupt || boardAnimating || mapTargeting || !!fieldMapRequest"
+          :aria-current="player.id === (winner?.id ?? game.room.turnOrder[game.room.turnIndex]) ? 'step' : undefined"
+          :title="player.name + (player.bankrupt ? ' · 已破产' : ' · 点击定位')"
+          :aria-label="'定位 ' + player.name + (player.bankrupt ? '，已破产' : '')"
+          :class="{ eliminated: player.bankrupt }" @click.stop="board?.referenceTile(player.position, mobileViewport)">
+          <CharacterPawn :avatar-id="player.avatarId" :color="player.color" variant="pawn" />
+          <span>{{ player.id === game.me?.id ? '我' : seatName(player) }}</span>
+        </button>
+      </nav>
       <div v-if="isGameSession" class="room-utilities game-utilities" role="group" aria-label="游戏工具栏">
         <span class="connection-label" :class="game.connection"><i></i>{{ game.connection === 'online' ? '实时同步' : game.connection === 'connecting' ? '连接中' : '已断开' }}</span>
         <button v-if="spectator" type="button" class="button" :aria-pressed="spectatorFollowing" @click="switchSpectatorView('follow')">经典跟随</button>
         <button v-if="spectator" type="button" class="button" :aria-pressed="!spectatorFollowing" @click="switchSpectatorView('landscape')">单屏模式</button>
         <button v-if="spectator" type="button" class="button spectator-fullscreen" :aria-pressed="fullscreenActive" @click="toggleSpectatorFullscreen">{{ fullscreenActive ? '退出全屏' : '全屏' }}</button>
+        <button v-if="town && detachedDashboard && !spectator" type="button" class="button town-expand"
+          :aria-pressed="expandedTown" aria-controls="room-dashboard" :aria-label="expandedTown ? '显示动态与聊天' : '收起动态，展开地图'"
+          :class="{ unread: townChatPending }" @click="toggleTownFeed">
+          {{ expandedTown ? townChatPending ? '新消息' : '动态' : '' }}
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="expandedTown ? 'M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5' : 'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5'" /></svg>
+        </button>
         <AudioSettings class="room-audio-control" />
-        <button v-if="!spectator" type="button" class="button layout-toggle" :aria-label="classicLayout ? '切换为单屏布局' : '切换为经典布局'" :title="classicLayout ? '当前经典布局，点击切换单屏布局' : '当前单屏布局，点击切换经典布局'" :aria-pressed="classicLayout" @click="toggleLayout"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path :d="classicLayout ? 'M3 14h18M14 4v10' : 'M9 4v16M16 4v16M9 14h7'"/></svg><span>{{ classicLayout ? '经典' : '单屏' }}</span></button>
+        <button type="button" class="button layout-toggle" :aria-label="town ? '切换为平面棋盘' : '切换为立体棋盘'" :aria-pressed="town" @click="setTown(!town)">{{ town ? '3D' : '2D' }}</button>
+        <button v-if="!spectator && !town" type="button" class="button layout-toggle" :aria-label="classicLayout ? '切换为单屏布局' : '切换为经典布局'" :title="classicLayout ? '当前经典布局，点击切换单屏布局' : '当前单屏布局，点击切换经典布局'" :aria-pressed="classicLayout" @click="toggleLayout"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path :d="classicLayout ? 'M3 14h18M14 4v10' : 'M9 4v16M16 4v16M9 14h7'"/></svg><span>{{ classicLayout ? '经典' : '单屏' }}</span></button>
         <button class="button game-tools-trigger" aria-label="打开游戏工具" aria-haspopup="dialog" @click="modal = 'tools'">
           <svg viewBox="0 0 32 32" aria-hidden="true"><path d="m13 4 1-2h4l1 2 3 2 3-.2 2 3-1 3v4l1 3-2 3-3-.2-3 2-1 3h-4l-1-3-3-2-3 .2-2-3 1-3v-4l-1-3 2-3 3 .2Z" /><circle cx="16" cy="14.5" r="5" /></svg>
           工具
         </button>
       </div>
       <div v-else-if="isLobby" class="room-utilities" role="group" aria-label="房间工具栏">
+        <button type="button" class="lobby-view" :aria-label="town ? '切换为平面棋盘' : '切换为立体棋盘'"
+          :aria-pressed="town" title="仅切换自己的棋盘，开局后也可以更换" @click="setTown(!town)">
+          {{ town ? '3D' : '2D' }}<span>{{ town ? ' 立体小镇' : ' 平面棋盘' }}</span>
+        </button>
         <AudioSettings class="room-audio-control" />
       </div>
     </header>
@@ -592,22 +808,37 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
       <div v-if="game.room.pausedReason" class="notice warning connection-notice">Ⅱ <PlayerText :text="game.room.pausedReason" />。对局已保存，恢复后继续当前步骤。</div>
       <RecoverySeats v-if="!spectator" />
       <section v-if="game.room.researchCandidates?.length" class="panel" aria-label="天才俱乐部公共研究"><h3>天才俱乐部 · 公共研究</h3><p class="muted">每人秘密投入0～2张手牌，或放弃；触发者额外＋1贡献。最高者胜，并列随机，仅胜者支付投入牌并自选1张UR。</p><div class="choice-card-grid"><ContentCard v-for="candidate in game.room.researchCandidates" :key="candidate.id" :content="candidate" compact thumbnail /></div></section>
+      <TownWelcome v-if="isLobby && town && !holidayTheme" class="harbor-lobby" :players="game.room.players" :me-id="game.me?.id" :paused="!!modal" @unavailable="townUnavailable" />
       <section v-if="isLobby" class="lobby-layout cottage-lobby" aria-label="房间大厅">
         <FitPanel class="lobby-fit" :disabled="mobileViewport">
         <div class="lobby-panel cottage-panel">
           <div class="lobby-settings">
-          <div class="cottage-heading"><h1>好友房间 <small>{{ game.room.players.length }} / 6</small></h1><button class="button secondary small" @click="inviteFriends">邀请朋友</button></div>
+          <div class="cottage-heading"><h1>好友房间 <small>{{ game.room.players.length }} / {{ RULES.maxPlayers }}</small></h1>
+            <span v-if="town && !spectator" class="lobby-status" :class="{ complete: allReady }" role="status">{{ lobbyStatus }}</span>
+            <button class="button secondary small" @click="inviteFriends">邀请朋友</button></div>
           <div class="lobby-seats">
             <div v-for="player in game.room.players" :key="player.id" class="lobby-seat" :class="{ 'is-me': player.id === game.me?.id, offline: !player.online }">
               <CharacterPawn :avatar-id="player.avatarId" :color="player.color" />
-              <div class="seat-identity"><strong :style="{ color: player.color }" :title="player.name">{{ player.name }}</strong><small>{{ player.botDifficulty ? `机器人 · ${botLevels.find(level => level.value === player.botDifficulty)?.label}` : player.id === game.room.hostId ? '房主' : player.id === game.me?.id ? '我' : '玩家' }}{{ player.id === game.room.hostId && player.id === game.me?.id ? ' · 我' : '' }}</small></div>
-              <ReadyIcon class="seat-ready" :ready="player.ready" :offline="!player.online" />
+              <div class="seat-identity"><strong :style="{ color: player.color }" :title="player.name">{{ town ? seatName(player) : player.name }}</strong><small>{{ player.botDifficulty ? `机器人 · ${botLevels.find(level => level.value === player.botDifficulty)?.label}` : player.id === game.room.hostId ? '房主' : player.id === game.me?.id ? '我' : '玩家' }}{{ player.id === game.room.hostId && player.id === game.me?.id ? ' · 我' : '' }}</small></div>
+              <span v-if="town && (!player.ready || !player.online)" class="seat-wait">{{ player.online ? '未准备' : '已离线' }}</span>
+              <ReadyIcon v-else class="seat-ready" :ready="player.ready" :offline="!player.online" />
               <button v-if="game.isHost && (!player.online || player.botDifficulty) && player.id !== game.me?.id" class="seat-remove" :disabled="game.busy" :aria-label="`移出 ${player.name}`" @click="game.act({ type: 'removePlayer', playerId: player.id })">移出</button>
             </div>
-            <div v-for="seat in 6 - game.room.players.length" :key="`empty-${seat}`" class="lobby-seat empty"><span class="empty-seat-mark" aria-hidden="true">＋</span><span>待加入</span></div>
+            <template v-for="seat in RULES.maxPlayers - game.room.players.length" :key="`empty-${seat}`">
+              <button v-if="town && seat === 1 && game.isHost && !spectator" type="button" class="lobby-seat empty seat-add"
+                :aria-label="`添加${BOT_DIFFICULTY_LABELS[botDifficulty]}机器人`" :disabled="!game.canAct" @click="addBot">
+                <svg viewBox="0 0 40 36" aria-hidden="true">
+                  <path d="M16 11V6M3 18v5m26-5v5"/><rect x="6" y="10" width="20" height="17" rx="6"/>
+                  <path d="M12 17v2m8-2v2m-6 4h4"/><circle cx="16" cy="4" r="2"/>
+                  <circle cx="30" cy="26" r="8" fill="#1b8977" stroke="none"/><path d="M30 22v8m-4-4h8" stroke="white"/>
+                </svg>
+                <span>添加机器人</span>
+              </button>
+              <div v-else class="lobby-seat empty"><span v-if="!town" class="empty-seat-mark" aria-hidden="true">＋</span><span>待加入</span></div>
+            </template>
           </div>
           <div class="lobby-toolbar"><div class="map-size-options" role="group" aria-label="地图大小"><button v-for="size in MAP_SIZES" :key="size.value" type="button" :class="{ selected: (game.room.mapSize ?? 'large') === size.value }" :aria-pressed="(game.room.mapSize ?? 'large') === size.value" :disabled="spectator || !game.isHost || !game.canAct" @click="changeMapSize(size.value)">{{ size.name }}<small>{{ mapLength(previewPlayers, size.value) }} 格</small></button></div><button v-if="game.me && !spectator" type="button" class="button secondary small lobby-rename" :disabled="!canRename" @click="openRename">改名</button></div>
-          <div v-if="game.isHost && !spectator" class="lobby-bot-controls"><ThemedSelect v-model="botDifficulty" label="机器人难度" :options="botLevels" :disabled="!game.canAct" /><button class="button secondary small" :disabled="!game.canAct || game.room.players.length >= 6" @click="game.act({ type: 'addBot', botDifficulty })">＋ 添加机器人</button></div>
+          <div v-if="game.isHost && !spectator" class="lobby-bot-controls"><ThemedSelect v-model="botDifficulty" label="机器人难度" :options="botLevels" :disabled="!game.canAct" /><button class="button secondary small" :disabled="!game.canAct || game.room.players.length >= RULES.maxPlayers" @click="addBot">＋ 添加机器人</button></div>
           <section v-if="game.me && !spectator" class="lobby-avatar-picker" aria-label="角色形象"><AvatarPicker /></section>
           <div v-if="!spectator" class="lobby-controls"><div class="cottage-buttons"><button class="button" :class="game.me?.ready ? 'secondary' : 'primary'" :disabled="!game.canAct" @click="game.act({ type: 'ready', value: !game.me?.ready })">{{ game.me?.ready ? '取消准备' : '准备好了' }}</button><button v-if="game.isHost" class="button primary" :disabled="!game.canAct || !allReady" @click="game.act({ type: 'start' })">开始游戏</button></div></div>
           </div>
@@ -619,60 +850,81 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
         </FitPanel>
       </section>
       <template v-else>
-        <div class="game-layout immersive-layout">
+        <div class="game-layout immersive-layout" :class="{ 'expanded-map': town && expandedTown }">
           <div v-if="detachedDashboard" class="mobile-turn game-board immersive-board"><div id="mobile-turn-status" class="workbench-center"></div></div>
           <section class="map-panel"><div ref="mapView" class="board-view">
-            <Board ref="board" :paused="!!game.cardReveals.length" :classic-layout="classicLayout" :desktop-dice="!mobileViewport" :status-target="detachedDashboard ? '#mobile-turn-status' : undefined" :dashboard-target="detachedDashboard ? '#room-dashboard' : undefined" :presentation-epoch="game.presentationEpoch" :live="game.connection === 'online' && !game.room.recoveryPending" :room="game.room" :spectator="spectator" :spectator-follow="spectatorFollowing" compact :bounded="false" :stretch="isSingleScreen" :me-id="game.me?.id" :incoming-trade="game.privateData?.trade" :decision="hasCentralDecision || drafting" :targeting="!!fieldMapRequest || mapTargeting" :target-hint="fieldMapRequest?.label ?? targetHint" :eligible-tiles="fieldMapRequest ? fieldMapOptions.map(option => option.id) : eligibleTiles" :selected-target="targetTileId" :selected-targets="fieldMapRequest ? fieldMapSelected : undefined" @view="switchSpectatorView" @select="selectTile" @animating="boardAnimating = $event" @settled="game.finishMovement">
-              <template #action-status>
-                <ActivityDialog :paused="activityPaused" :card-pending="!!game.cardReveals.length" :roulette-revealing="rouletteRevealing" :spectator="spectator" @presenting="activityPresenting = $event">
-                <template v-if="game.me && !spectator && !game.settling && !boardAnimating">
+            <Board ref="board" :town="town" :opening="town && game.opening" :inspect="townInspection" :covered="!!game.opening || !!townReplay || !!game.cardReveals.length || !!game.room.activity || !!liveSelectedTile && !tilePoint || !!modal && !fieldMapRequest && (!mapTargeting || mapConfirmOpen)" @unavailable="townUnavailable" :paused="!!game.cardReveals.length" :classic-layout="classicLayout" :desktop-dice="!mobileViewport" :status-target="detachedDashboard ? '#mobile-turn-status' : undefined" :dashboard-target="detachedDashboard ? '#room-dashboard' : undefined" :presentation-epoch="game.presentationEpoch" :live="game.connection === 'online' && !game.room.recoveryPending" :room="game.room" :spectator="spectator" :spectator-follow="spectatorFollowing" compact :bounded="false" :stretch="isSingleScreen" :me-id="game.me?.id" :incoming-trade="game.privateData?.trade" :decision="hasCentralDecision || drafting" :targeting="!!fieldMapRequest || mapTargeting" :target-hint="fieldMapHint ?? targetHint" :eligible-tiles="fieldMapRequest ? fieldMapOptions.map(option => option.id) : eligibleTiles" :selected-target="targetTileId" :selected-targets="fieldMapRequest ? fieldMapSelected : undefined" @view="switchSpectatorView" @select="selectTile" @animating="boardAnimating = $event" @settled="game.finishMovement">
+              <template #stage><div id="town-stage" class="town-stage"></div></template>
+              <template #action-status="{ presentation }">
+                <ActivityDialog :mount-to="townStage" :paused="activityPaused" :card-pending="!!game.cardReveals.length" :roulette-revealing="rouletteRevealing" :spectator="spectator" @presenting="activityPresenting = $event">
+                <div v-if="town && (townPresentation || presentation)" class="turn-action-status" role="status"><strong>{{ townPresentation || presentation }}</strong></div>
+                <template v-else-if="game.me && !spectator && !game.settling && !boardAnimating">
                   <button v-if="drafting" type="button" class="turn-action-status turn-action-link" aria-haspopup="dialog" :aria-expanded="modal === 'card' && (!mapTargeting || mapConfirmOpen)" @click="switchTargetMode(false); modal = 'card'"><strong>继续使用：{{ selectedCard?.name ?? '道具' }}</strong><span aria-hidden="true">↗</span></button>
                   <button v-else-if="tradeReminder" type="button" class="turn-action-status turn-action-link needs-confirmation" aria-haspopup="dialog" :aria-expanded="modal === 'trade'" title="点击查看报价" @click="modal = 'trade'"><strong>当前行动：<PlayerText :text="tradeReminder" /></strong><span aria-hidden="true">↗</span></button>
                   <button v-else-if="hasCentralDecision" type="button" class="turn-action-status turn-action-link needs-confirmation" :disabled="!!game.cardReveals.length" aria-haspopup="dialog" :aria-expanded="modal === 'decision' || modal === 'choice' || modal === 'defense'" title="点击处理当前事项" @click="openDecision"><strong>当前行动：{{ actionStatus }}</strong><span aria-hidden="true">↗</span></button>
-                  <div v-else class="turn-action-status" :class="{ 'is-waiting': game.connection !== 'online' || !!game.room.pausedReason || game.room.status === 'finished' || !game.isMyTurn && !game.canDecide }" role="status"><strong>当前行动：{{ actionStatus }}</strong></div>
+                  <div v-else-if="!town || game.room.status !== 'finished'" class="turn-action-status" :class="{ 'is-waiting': game.connection !== 'online' || !!game.room.pausedReason || game.room.status === 'finished' || !game.isMyTurn && !game.canDecide }" role="status"><strong>当前行动：{{ actionStatus }}</strong></div>
                 </template>
+                  <div v-else-if="town && game.me && !spectator" class="turn-action-status" role="status"><strong>{{ game.settling ? '正在结算…' : '行动进行中…' }}</strong></div>
                 </ActivityDialog>
               </template>
               <template #summary>
-                <MatchSettlement v-if="game.room.status === 'finished' || game.me?.bankrupt" :key="`${game.room.gameId}:${spectator ? 'watch' : game.me?.id}`" :room="game.room" :me-id="spectator ? undefined : game.me?.id" :paused="boardAnimating || game.settling || !!game.cardReveals.length || !!game.room.activity || !!game.room.recoveryPending" :can-restart="game.isHost && !spectator" :busy="!game.canAct" @opened="modal = null; selectedTile = null" @restart="game.act({ type: 'newGame' })" />
-                <div v-if="showMyTurn" :key="turnIdentity" class="hub-turn-callout" role="status"><ChibiLettering kind="turn" /></div>
-                <dl v-if="game.me && !spectator" class="turn-wallet" aria-label="我的资产概况"><div v-if="game.me.assetRank" class="turn-wallet-rank" :title="`净资产排名：第${game.me.assetRank}名`"><dt class="sr-only">我的排名</dt><dd><ChibiLettering kind="rank" :rank="game.me.assetRank" /></dd></div><div><dt class="sr-only">我的现金</dt><dd><CashBalance :presentation-epoch="game.presentationEpoch" :room="game.room" :player-id="game.me.id" :live="game.connection === 'online' && !game.room.recoveryPending" /></dd></div><div class="turn-wallet-worth"><dt class="sr-only">我的净资产</dt><dd><AssetStatIcon kind="worth" /><span>{{ game.me.netWorth === undefined ? '—' : `¥${game.me.netWorth.toLocaleString()}` }}</span></dd></div></dl>
+                <MatchSettlement :town="town" v-if="game.room.status === 'finished' || game.me?.bankrupt" :key="`${game.room.gameId}:${spectator ? 'watch' : game.me?.id}`" :room="game.room" :me-id="spectator ? undefined : game.me?.id" :paused="boardAnimating || game.settling || !!game.cardReveals.length || !!game.room.activity || !!game.room.recoveryPending" :can-restart="game.isHost && !spectator" :busy="!game.canAct" @opened="modal = null; selectedTile = null" @restart="game.act({ type: 'newGame' })" />
+                <div v-if="!town && showMyTurn" :key="turnIdentity" class="hub-turn-callout" role="status"><ChibiLettering kind="turn" /></div>
+                <div v-if="town && winner && game.room.status === 'finished'" class="winner-fortune">
+                  <small>最终净资产</small><strong>¥{{ (winner.settlement?.finalNetWorth ?? winner.netWorth ?? winner.cash).toLocaleString() }}</strong>
+                </div>
+                <dl v-else-if="game.me && !spectator" class="turn-wallet" aria-label="我的资产概况"><div v-if="game.me.assetRank" class="turn-wallet-rank" :title="`净资产排名：第${game.me.assetRank}名`"><dt class="sr-only">我的排名</dt><dd><ChibiLettering kind="rank" :rank="game.me.assetRank" /></dd></div><div><dt :class="town ? 'town-wallet-label' : 'sr-only'">我的现金</dt><dd><CashBalance :presentation-epoch="game.presentationEpoch" :room="game.room" :player-id="game.me.id" :live="game.connection === 'online' && !game.room.recoveryPending" /></dd></div><div class="turn-wallet-worth"><dt class="sr-only">我的净资产</dt><dd><AssetStatIcon kind="worth" /><span>{{ game.me.netWorth === undefined ? '—' : `¥${game.me.netWorth.toLocaleString()}` }}</span></dd></div></dl>
               </template>
               <template #controls>
                 <FitPanel :disabled="detachedDashboard || spectator || isSingleScreen && !classicLayout">
-                <div class="dashboard-scroll">
+                <div class="dashboard-scroll" :class="{ 'show-ranking': town && rankingOpen, 'hand-closed': !showHand }">
                   <div v-if="game.room.status === 'finished'" class="hub-finish">
                     <p>淘汰顺序：<PlayerText :text="elimination.map(player => player.name).join(' → ') || '—'" /></p>
+                  </div>
+                  <div v-if="town && pagedHand" class="town-tabs" role="group" aria-label="房间信息">
+                    <button :aria-pressed="!rankingOpen && recordMode === 'live'" @click="rankingOpen = false; recordMode = 'live'">实时动态</button>
+                    <button :aria-pressed="rankingOpen" @click="rankingOpen = true">资产排行</button>
+                    <button :aria-pressed="!rankingOpen && recordMode === 'history'" @click="rankingOpen = false; recordMode = 'history'">历史记录</button>
                   </div>
                   <div class="dashboard-grid">
                     <section class="dashboard-records workspace-panel">
                       <div class="city-feed-panel">
                       <PanelFrame />
                       <div class="workspace-heading"><h2><span class="news-indicator" aria-hidden="true"></span>城市新鲜事</h2><div v-if="!spectator" class="record-switch" role="group" aria-label="记录范围"><button :aria-pressed="recordMode === 'live'" :class="{ active: recordMode === 'live' }" @click="recordMode = 'live'">实时</button><button :aria-pressed="recordMode === 'history'" :class="{ active: recordMode === 'history' }" @click="recordMode = 'history'">历史</button></div></div>
-                      <Teleport :to="classicLayout && detachedDashboard && !spectator ? '#mobile-card-reveal' : 'body'" :disabled="!classicLayout || !detachedDashboard || spectator" defer><div class="mobile-city-reveal"><CardReveal :spectator="spectator" :embedded="classicLayout" :paused="game.opening || boardAnimating || game.settling && !game.settlementRevealing || activityPresenting || rouletteRevealing" /></div></Teleport>
-                      <div class="records-scroll"><LiveRecords @tile="locateChatTile" compact journal :active="spectator || recordMode === 'live'" v-show="spectator || recordMode === 'live'" :key="`${game.room.roomId ?? code}-${game.room.gameId}`" :room="game.room" :token="game.session?.token" /><template v-if="recordMode === 'history' && !spectator"><RoomHistory @tile="locateChatTile" v-if="archiveCode && !spectator" compact :archive-code="archiveCode" :game-id="game.room.gameId ?? null" /><p v-else class="muted">历史回顾需要玩家的固定存档码；本局完整公开记录可在“实时”中查阅。</p></template></div>
+                      <Teleport :to="classicLayout && detachedDashboard && !spectator ? '#mobile-card-reveal' : 'body'" :disabled="!classicLayout || !detachedDashboard || spectator" defer><div class="mobile-city-reveal"><CardReveal :town="town" :preview="townReplay" @close="townReplay = undefined" :spectator="spectator" :embedded="classicLayout" :paused="revealPaused" /></div></Teleport>
+                      <div class="records-scroll"><LiveRecords @tile="locateChatTile" compact journal :active="spectator || recordMode === 'live'" v-show="spectator || recordMode === 'live'" :key="`${game.room.roomId ?? code}-${game.room.gameId}`" :room="game.room" :token="game.session?.token" /><template v-if="recordMode === 'history' && !spectator"><RoomHistory :mount-to="townStage" @tile="locateChatTile" v-if="archiveCode && !spectator" compact :archive-code="archiveCode" :game-id="game.room.gameId ?? null" /><p v-else class="muted">历史回顾需要玩家的固定存档码；本局完整公开记录可在“实时”中查阅。</p></template></div>
                       </div>
                       <Teleport :to="pagedHand ? '#desktop-hand-chat' : 'body'" :disabled="!pagedHand" defer>
-                      <ChatComposer v-if="!spectator" :key="`${game.room.roomId ?? code}-${game.room.gameId}`" :room="game.room" :disabled="!canChat" :send="sendChat" :placeholder="game.connection !== 'online' ? '恢复连接后可发送消息' : '和大家聊聊，输入 @ 提及玩家或地块…'" />
+                      <ChatComposer v-if="!spectator" :key="`${game.room.roomId ?? code}-${game.room.gameId}`" :room="game.room" :disabled="!canChat" :send="sendChat" :placeholder="game.connection !== 'online' ? '恢复连接后可发送消息' : town ? '聊一聊，输入 @ 提及玩家或地块' : '和大家聊聊，输入 @ 提及玩家或地块…'" />
                       </Teleport>
                     </section>
                     <aside class="dashboard-sidebar">
                       <Teleport :to="detachedDashboard && !spectator ? '#mobile-workbench-ranking' : 'body'" :disabled="!detachedDashboard || spectator" defer>
-                      <aside class="dashboard-ranking workspace-panel"><PanelFrame variant="ranking" ornament="right" /><div class="workspace-heading"><div><h2>资产排行</h2></div><span class="workspace-count">{{ game.room.players.filter(p => !p.bankrupt).length }} 人</span></div><PublicLeaderboard compact :room="game.room" :me-id="game.me?.id" :can-remove="game.isHost && !spectator" :busy="game.busy" @select="selectTile" @remove="game.act({ type: 'removePlayer', playerId: $event })" /></aside>
+                      <aside class="dashboard-ranking workspace-panel"><PanelFrame variant="ranking" ornament="right" /><div class="workspace-heading"><div><h2>资产排行</h2></div><span class="workspace-count">{{ game.room.players.filter(p => !p.bankrupt).length }} 人</span></div><PublicLeaderboard :mount-to="townStage" compact :room="game.room" :me-id="game.me?.id" :can-remove="game.isHost && !spectator" :busy="game.busy" @select="selectTile" @remove="game.act({ type: 'removePlayer', playerId: $event })" /></aside>
                       </Teleport>
                       <div id="classic-workbench" v-show="classicLayout" class="classic-workbench-slot"></div>
                     </aside>
                   </div>
                   <Teleport :to="detachedDashboard ? '#mobile-workbench-cards' : 'body'" :disabled="!detachedDashboard" defer>
-                  <section v-if="!spectator" class="dashboard-cards workspace-panel" aria-label="我的手牌"><PanelFrame variant="cards" /><div v-if="game.privateData?.activeCardUsed" class="workspace-heading"><span class="workspace-count">本回合已使用</span></div><template v-if="game.me && !spectator"><div class="dashboard-card-rail" :class="{ 'has-sealed-slots': (game.me.handLimit ?? 6) < 6 }"><button v-for="card in visibleHand" :key="card.id" class="dashboard-hand-card" :class="{ 'is-drafting': drafting && selectedCard?.id === card.id }" :aria-label="`${drafting && selectedCard?.id === card.id ? '继续使用' : '使用'}卡牌 ${card.name ?? ITEMS[card.kind].name}`" @click="chooseCard(card)"><ContentCard :content="card" compact thumbnail /><span v-if="drafting && selectedCard?.id === card.id" class="hand-card-in-use" aria-hidden="true">使用中</span></button><HandSlots :count="handCount" :limit="game.me.handLimit" :page="pagedHand ? handPage : undefined" /></div>
-                      <div v-if="pagedHand" class="hand-pagination"><nav aria-label="手牌翻页"><button class="button secondary small" :disabled="handPage === 0" aria-label="上一页手牌" @click="handPage--">←</button><span aria-live="polite">{{ handPage + 1 }} / {{ handPages }}</span><button class="button secondary small" :disabled="handPage === handPages - 1" aria-label="下一页手牌" @click="handPage++">→</button></nav></div></template>
+                  <section v-if="!spectator && showHand" class="dashboard-cards workspace-panel" aria-label="我的手牌"><PanelFrame variant="cards" /><div v-if="game.privateData?.activeCardUsed && (!town || !pagedHand)" class="workspace-heading"><span class="workspace-count">本回合已使用</span></div><template v-if="game.me && !spectator"><div class="dashboard-card-rail" :class="{ 'has-sealed-slots': (game.me.handLimit ?? 6) < 6 }"><button v-for="card in visibleHand" :key="card.id" class="dashboard-hand-card" @pointerenter="peekCard(card,$event)" @pointerleave="peekId = ''"
+                        @focus="peekCard(card,$event)" @blur="peekId = ''" :class="{ 'is-drafting': drafting && selectedCard?.id === card.id }" :aria-label="`${drafting && selectedCard?.id === card.id ? '继续使用' : restricted(card) ? '查看受限' : '使用'}卡牌 ${card.name ?? ITEMS[card.kind].name}`" @click="chooseCard(card)"><ContentCard :content="card" compact thumbnail />
+                        <span v-if="phoneHand" class="phone-hand-copy">
+                          <strong>{{ card.name ?? ITEMS[card.kind].name }}</strong>
+                          <small>{{ cardSummary(card) }}</small>
+                        </span>
+                        <span v-if="drafting && selectedCard?.id === card.id" class="hand-card-in-use" aria-hidden="true">使用中</span><span v-else-if="handBadge(card)" class="town-hand-badge" :class="{ restricted: restricted(card) }">{{ handBadge(card) }}</span></button><HandSlots :count="handCount" :limit="game.me.handLimit" :page="pagedHand ? handPage : undefined" /></div>
+                      <div v-if="pagedHand" class="hand-pagination"><strong v-if="town">我的手牌 <small>{{ handCount }} / {{ game.me.handLimit ?? 6 }}{{ game.privateData?.activeCardUsed ? ' · 已出牌' : '' }}</small></strong><nav v-if="!town || handPages > 1" aria-label="手牌翻页"><button class="button secondary small" :disabled="handPage === 0" aria-label="上一页手牌" @click="handPage--">←</button><span aria-live="polite">{{ handPage + 1 }} / {{ handPages }}</span><button class="button secondary small" :disabled="handPage === handPages - 1" aria-label="下一页手牌" @click="handPage++">→</button></nav></div></template>
                       <p v-else class="workspace-caption">手牌仅本人可见</p><p v-if="detachedDashboard && !handCount" class="workspace-caption">暂无手牌</p></section>
                   </Teleport>
 
+                  <aside v-if="handPeek" class="town-card-peek" :key="handPeek.id">
+                    <strong>{{ handPeek.name ?? ITEMS[handPeek.kind].name }} · {{ handPeek.rarity ?? 'R' }}</strong>
+                    <p>{{ cardSummary(handPeek) }}</p>
+                    <small v-if="handCost(handPeek)">{{ handCost(handPeek) }}</small>
+                  </aside>
                   <div v-show="pagedHand" id="desktop-hand-chat" class="desktop-hand-chat"></div>
-
                   <Teleport :to="classicLayout ? '#classic-workbench' : 'body'" :disabled="!classicLayout" defer>
-                  <section v-if="game.me && !spectator && !detachedDashboard" class="dashboard-workbench workspace-panel" aria-label="工作台">
+                  <section v-if="!town && game.me && !spectator && !detachedDashboard" class="dashboard-workbench workspace-panel" aria-label="工作台">
                     <PanelFrame variant="workbench" ornament="right" />
                     <div class="workbench-actions">
                       <button type="button" class="button workbench-action" :aria-label="`我的资产，${owned.length} 处地产`" :title="`我的资产，${owned.length} 处地产`" @click="modal = 'assets'"><WorkbenchActionArt action="assets" /></button>
@@ -691,7 +943,16 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
           </div></section>
           <aside id="room-dashboard" ref="dashboardView" v-show="detachedDashboard" class="room-dashboard game-board immersive-board" :aria-label="spectator ? '城市新鲜事与资产排行' : '城市新鲜事与聊天'"></aside>
           <div v-if="detachedDashboard && !spectator" id="mobile-card-reveal" class="mobile-card-reveal"></div>
-          <nav v-if="detachedDashboard && !spectator" class="mobile-workbench-bar" aria-label="手机游戏操作">
+          <TownDock v-if="town && game.me && !spectator" :host="game.isHost" :busy="!game.canAct || boardAnimating" :show-hand="showHand"
+            @restart="game.act({ type: 'newGame' })" @ranking="detachedDashboard ? openMobileWorkbench('ranking') : (rankingOpen = true)" id="town-actions" :mobile="detachedDashboard" :owned="owned.length" :cards="handCount" :roll="canRoll && !game.cardReveals.length" :end="canEndTurn && !game.cardReveals.length"
+            :trade="canTrade || !!game.privateData?.trade" :pending-trade="!!tradeReminder" :skip="!!game.me.blueBindTurns"
+            :bankrupt="game.me.bankrupt" :finished="game.room.status === 'finished'" :phase="game.room.phase"
+            :decision="(hasCentralDecision || mapTargeting || drafting) && !game.cardReveals.length && !game.settling && !boardAnimating"
+            :resume="mapTargeting ? '返回列表' : drafting ? '继续用牌' : pendingReminder?.action"
+            :waiting="game.opening ? '开场抽签' : game.cardReveals.length && !revealPaused ? '翻牌中' : boardAnimating || game.settling ? '行动中…' : !game.isMyTurn && game.connection === 'online' ? '等待对手' : actionStatus"
+            @assets="modal = 'assets'" @trade="modal = 'trade'" @cards="openMobileWorkbench('cards')" @more="modal = 'more'"
+            @roll="game.act({ type: 'roll' })" @end="game.act({ type: 'endTurn' })" @decide="resumeDecision" />
+          <nav v-else-if="detachedDashboard && !spectator" class="mobile-workbench-bar" aria-label="手机游戏操作">
             <button type="button" class="mobile-image-button mobile-more-button" aria-label="更多" aria-haspopup="dialog" :aria-expanded="modal === 'more'" @click="modal = 'more'"><MobileActionArt action="more" /><span v-if="tradeReminder" class="mobile-action-badge">有报价</span></button>
             <button type="button" class="mobile-image-button mobile-roll-button" :disabled="!canRoll" aria-label="掷骰子" @click="game.act({ type: 'roll' })"><MobileActionArt action="roll" /></button>
             <button type="button" class="mobile-image-button mobile-end-button" :disabled="!canEndTurn" aria-label="结束行动" @click="game.act({ type: 'endTurn' })"><MobileActionArt action="endTurn" /></button>
@@ -699,33 +960,43 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
         </div>
       </template>
     </main>
-    <Modal v-if="detachedDashboard && !spectator && game.room" :open="modal === 'more'" panel-class="modern-modal mobile-more-modal" title="更多" @close="modal = null">
+    <Modal :mount-to="townStage" v-if="detachedDashboard && !spectator && game.room" :open="modal === 'more'" panel-class="modern-modal mobile-more-modal" title="更多" @close="modal = null">
       <div class="mobile-more-grid">
         <button type="button" class="mobile-image-button" :disabled="!game.me" :aria-label="`我的资产，${owned.length} 处地产`" @click="modal = 'assets'"><MobileActionArt action="assets" /></button>
         <button type="button" class="mobile-image-button" aria-label="资产排行" @click="openMobileWorkbench('ranking')"><MobileActionArt action="ranking" /></button>
         <button type="button" class="mobile-image-button" :disabled="!game.me || game.me.bankrupt || game.room.status !== 'playing' || !canTrade && !game.privateData?.trade" aria-label="交易" @click="modal = 'trade'"><MobileActionArt action="trade" /><span v-if="tradeReminder" class="mobile-action-badge">有报价</span></button>
-        <button type="button" class="mobile-image-button" :aria-label="`手牌 ${handCount}`" @click="openMobileWorkbench('cards')"><MobileActionArt action="cards" /><span class="mobile-action-badge">{{ handCount }}</span></button>
+        <button v-if="showHand" type="button" class="mobile-image-button" :aria-label="`手牌 ${handCount}`" @click="openMobileWorkbench('cards')"><MobileActionArt action="cards" /><span class="mobile-action-badge">{{ handCount }}</span></button>
       </div>
     </Modal>
-    <Modal v-if="game.room && !isLobby" :open="detachedDashboard && modal === 'workbench'" panel-class="modern-modal mobile-workbench-modal" :title="workbenchTab === 'cards' ? '我的手牌' : '资产排行'" @close="modal = null">
-      <button type="button" class="button secondary small mobile-more-back" @click="modal = 'more'">← 返回更多</button>
+    <!-- 手牌与排行是棋盘内 Teleport 的目标。先在页面挂载，再把已打开的面板移入地图。 -->
+    <Modal v-if="game.room && !isLobby" :mount-to="townStage" :open="detachedDashboard && modal === 'workbench' && (!town || !liveSelectedTile)" :panel-class="['modern-modal', 'mobile-workbench-modal', phoneHand && workbenchTab === 'cards' ? 'town-hand-list' : '']" :title="workbenchTab === 'ranking' ? town ? `资产排行 · ${game.room.players.filter(p => !p.bankrupt).length} 人` : '资产排行' : phoneHand ? `我的手牌 · ${handCount} / ${game.me?.handLimit ?? 6}` : '我的手牌'" @close="modal = null">
+      <button v-if="!phoneHand || workbenchTab === 'ranking'" type="button" class="button secondary small mobile-more-back" @click="modal = 'more'">← 返回更多</button>
       <div class="modern-room game-board immersive-board mobile-workbench-content"><div class="workbench-center">
         <div id="mobile-workbench-cards" v-show="workbenchTab === 'cards'" role="region" aria-label="我的手牌"></div>
         <div id="mobile-workbench-ranking" v-show="workbenchTab === 'ranking'" role="region" aria-label="资产排行"></div>
       </div></div>
     </Modal>
-    <Modal panel-class="modern-modal decision-modal" v-if="modal === 'decision' && game.room && hasCentralDecision && !game.cardReveals.length && !game.settling" :title="decisionTitle"  @close="modal = null"><div class="action-details">
+    <Modal :mount-to="townStage" :panel-class="town ? 'modern-modal decision-modal town-decision' : 'modern-modal decision-modal'" v-if="modal === 'decision' && game.room && hasCentralDecision && decisionReady" :title="decisionTitle"  @close="modal = null"><div class="action-details">
                         <template v-if="game.canDecide">
                           <template v-if="game.room.pending?.type === 'choice'">
                             <p v-if="game.isMyTurn && game.privateData?.bankaiActive && game.room?.phase === 'pre_roll'" class="notice">天锁斩月：剩余 {{ game.privateData.bankaiRemaining }} 次后续出牌，不能使用卍解或投影。</p>
                             <template v-if="choice"><p class="muted">{{ choice.content?.name ?? '当前选择' }} · {{ choice.type === 'hand_limit' ? '整理手牌后继续行动' : '请打开窗口处理本次选择' }}</p><button class="button primary small" :disabled="!game.canAct" @click="openWorkbench('choice')">处理当前选择</button></template>
                             <p v-else class="muted">正在恢复选择内容…</p>
                           </template>
-                          <template v-else-if="game.room.phase === 'buy' || game.room.phase === 'upgrade'"><div class="landing-info"><PropertyArt v-if="pendingTile" class="decision-property-art" :level="pendingTile.level" :series="pendingTile.buildingSeries" /><div><strong>{{ pendingTile?.name }}</strong><small>{{ game.room.phase === 'buy' ? '这块地还没有主人' : `你的地产 · 当前 ${pendingTile?.level} 级` }}</small></div></div><p class="decision-price">¥{{ game.room.pending?.amount.toLocaleString() }} <small>{{ game.room.phase === 'buy' ? '购入价格' : '升级费用' }}</small></p><dl v-if="pendingTile && game.me" class="decision-outcome"><div><dt>{{ game.room.phase === 'buy' ? '购买后剩余现金' : '升级后剩余现金' }}</dt><dd>{{ game.me.cash >= (game.room.pending?.amount ?? 0) ? `¥${(game.me.cash - (game.room.pending?.amount ?? 0)).toLocaleString()}` : '现金不足' }}</dd></div><div><dt>{{ game.room.phase === 'buy' ? '买入后租金' : '升级后租金' }}</dt><dd>¥{{ rentFor(game.room.phase === 'buy' ? { ...pendingTile, ownerId: game.me.id } : { ...pendingTile, level: pendingTile.level + 1 }, game.room.economy, game.room.board, 1, game.room.cityRentPercent).toLocaleString() }}</dd></div></dl><div class="button-row"><button class="button secondary" :disabled="!canPlay" @click="game.act({ type: 'pass' })">暂时放弃</button><button class="button primary" :disabled="!canPlay || (game.me?.cash ?? 0) < (game.room.pending?.amount ?? 0)" @click="game.act({ type: game.room.phase === 'buy' ? 'buy' : 'upgrade' })">{{ game.room.phase === 'buy' ? '买下这块地' : '升级房子' }}</button></div></template>
+                          <template v-else-if="game.room.phase === 'buy' || game.room.phase === 'upgrade'">
+                            <div class="landing-info"><PropertyArt v-if="pendingTile" class="decision-property-art" :level="pendingTile.level" :series="pendingTile.buildingSeries" /><div><strong>{{ pendingTile?.name }}</strong><small>{{ game.room.phase === 'buy' ? '这块地还没有主人' : `你的地产 · 当前 ${pendingTile?.level} 级` }}</small></div></div>
+                            <p class="decision-price">¥{{ game.room.pending?.amount.toLocaleString() }} <small>{{ game.room.phase === 'buy' ? '购入价格' : '升级费用' }}</small></p>
+                            <dl v-if="pendingTile && game.me" class="decision-outcome"><div><dt>{{ game.room.phase === 'buy' ? '购买后剩余现金' : '升级后剩余现金' }}</dt><dd>{{ game.me.cash >= (game.room.pending?.amount ?? 0) ? `¥${(game.me.cash - (game.room.pending?.amount ?? 0)).toLocaleString()}` : '现金不足' }}</dd></div><div><dt>{{ game.room.phase === 'buy' ? '买入后租金' : '升级后租金' }}</dt><dd>¥{{ landingRentFor(game.room.phase === 'buy' ? { ...pendingTile, ownerId: game.me.id } : { ...pendingTile, level: pendingTile.level + 1 }, game.room).toLocaleString() }}</dd></div></dl>
+                            <PropertyEffects v-if="town && pendingTile" :tile="pendingTile" :economy="game.room.economy" />
+                            <div class="button-row"><button class="button secondary" :disabled="!canPlay" @click="game.act({ type: 'pass' })">暂时放弃</button><button class="button primary" :disabled="!canPlay || (game.me?.cash ?? 0) < (game.room.pending?.amount ?? 0)" @click="game.act({ type: game.room.phase === 'buy' ? 'buy' : 'upgrade' })">{{ game.room.phase === 'buy' ? '买下这块地' : '升级房子' }}</button></div>
+                          </template>
                           <template v-else-if="payment">
-                            <p class="muted">{{ payment.type === 'rent' ? `${pendingTile?.name} · 路费` : '本次强制费用' }} → <PlayerText :text="creditorName" />。</p>
-                            <p class="decision-price">¥{{ payment.amount.toLocaleString() }} <small>剩余待支付</small></p>
-                            <p class="muted">现金 ¥{{ game.me?.cash.toLocaleString() }} · 确认后才扣款。</p>
+                            <TownBill v-if="bill" v-bind="bill" />
+                            <template v-else>
+                              <p class="muted">{{ payment.type === 'rent' ? `${pendingTile?.name} · 路费` : '本次强制费用' }} → <PlayerText :text="creditorName" />。</p>
+                              <p class="decision-price">¥{{ payment.amount.toLocaleString() }} <small>剩余待支付</small></p>
+                              <p class="muted">现金 ¥{{ game.me?.cash.toLocaleString() }} · 确认后才扣款。</p>
+                            </template>
                             <template v-if="!payment.defenseResolved"><button class="button primary small" :disabled="!canPlay" @click="modal = 'defense'">选择防御与付款方式</button></template>
                             <div v-else class="button-row"><button class="button primary" :disabled="!canPlay || (game.me?.cash ?? 0) < payment.amount" @click="game.act({ type: 'payDebt' })">确认现金支付</button></div>
                             <div v-if="payment.defenseResolved" class="button-row"><button class="button secondary" :disabled="!canPlay" @click="openWorkbench('assets')">抵押／变现</button><button v-if="payment.creditorId" class="button secondary" :disabled="!canTrade" @click="openWorkbench('trade')">协商结清／出售</button></div>
@@ -734,29 +1005,46 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
                           </template>
                         </template>
                         </div></Modal>
-    <Modal panel-class="modern-modal assets-modal" v-if="modal === 'assets' && game.me && !spectator" title="我的全部资产" wide @close="modal = null">
+    <Modal :mount-to="townStage" panel-class="modern-modal assets-modal" v-if="modal === 'assets' && game.me && !spectator" title="我的全部资产" wide @close="closeFinance">
       <button v-if="game.isMyTurn && game.room?.phase === 'pre_roll' && !game.room?.pending && !game.room?.tradePending && game.privateData?.petalsAvailable" class="button secondary small" :disabled="!game.canAct" @click="game.act({ type: 'senbonzakuraStrike' })">释放千本樱 · 剩余{{ game.privateData.petalsRemaining }}片</button>
       <button v-if="game.isMyTurn && !game.room?.pending && !game.room?.tradePending && game.room?.board.some(t => t.nzothOwnerId === game.me?.id && t.ownerId === game.me?.id)" class="button secondary small" :disabled="!game.canAct" @click="game.act({ type: 'purifyPollution' })">弃牌净化污染</button>
+      <TownBill v-if="bill && game.canDecide" v-bind="bill" />
       <Assets />
-      <template v-if="game.room?.status === 'playing' && !game.me.bankrupt" #footer><button type="button" class="button danger" :disabled="!canSurrender" @click="modal = 'surrender'">一键投降</button></template>
+      <template v-if="game.room?.status === 'playing' && !game.me.bankrupt" #footer>
+        <button type="button" class="button danger" :disabled="!canSurrender" @click="modal = 'surrender'">{{ town ? '投降' : '一键投降' }}</button>
+        <button v-if="returnToBill" type="button" class="button primary bill-back" @click="closeFinance">返回付款</button>
+      </template>
     </Modal>
-    <Modal panel-class="modern-modal" v-if="modal === 'surrender' && game.me && !spectator" title="确认投降？" :close-disabled="game.busy" @close="modal = 'assets'">
+    <Modal :mount-to="townStage" panel-class="modern-modal" v-if="modal === 'surrender' && game.me && !spectator" title="确认投降？" :close-disabled="game.busy" @close="modal = 'assets'">
       <p class="notice warning">确认后将立即清算：全部地产归还银行，现金和手牌清空，你将退出本局竞争。本局无法撤销投降，仍可留在房间观看。</p>
       <p class="muted">若有待付玩家债务，将按现有清算规则优先偿还。</p>
       <div class="button-row"><button type="button" class="button secondary" :disabled="game.busy" @click="modal = 'assets'">继续游戏</button><button type="button" class="button danger" :disabled="!canSurrender" @click="surrender">{{ game.busy ? '正在投降…' : '确认投降并退出竞争' }}</button></div>
     </Modal>
-    <Teleport to="body"><div v-if="fieldMapRequest" class="field-map-toolbar" role="region" aria-label="地图选点"><span>{{ fieldMapRequest.label }} · {{ fieldMapOptions.length }} 处可选<span v-if="fieldMapRequest.multiple"> · 已选 {{ fieldMapSelected.length }} 处，点击已选地块可取消</span></span><button type="button" class="button secondary small" @click="fieldMapRequest = null">返回表单</button></div></Teleport>
-    <Modal :panel-class="mapTargeting ? 'modern-modal' : ['modern-modal', 'card-use-modal']" v-if="selectedCard" :open="modal === 'card' && !fieldMapRequest && (!mapTargeting || mapConfirmOpen)" :title="selectedCard.name ?? ITEMS[selectedCard.kind].name" :wide="!mapTargeting" @close="closeTargetPicker">
+    <Teleport v-if="fieldMapRequest" :to="town ? '#town-stage' : 'body'" defer><div class="field-map-toolbar" :class="{ 'on-board': town }" role="region" aria-label="地图选点"><span v-if="!town">{{ fieldMapRequest.label }} · {{ fieldMapOptions.length }} 处可选<span v-if="fieldMapRequest.multiple"> · 已选 {{ fieldMapSelected.length }} 处，点击已选地块可取消</span></span><button type="button" class="button secondary small" @click="fieldMapRequest = null">返回表单</button></div></Teleport>
+    <Modal :mount-to="townStage" :panel-class="mapTargeting ? (town ? 'modern-modal town-decision town-target' : 'modern-modal') : ['modern-modal', 'card-use-modal']" v-if="selectedCard" :open="modal === 'card' && !fieldMapRequest && (!mapTargeting || mapConfirmOpen)" :title="selectedCard.name ?? ITEMS[selectedCard.kind].name" :wide="!mapTargeting" @close="closeTargetPicker">
       <div v-show="!mapTargeting" class="card-use-layout" :class="{ 'has-targets': drafting && targetKind }">
         <div class="card-use-preview"><ContentCard :content="selectedCard" compact preview /></div>
         <div class="card-use-controls">
           <section v-if="selectedCardCopy" class="card-use-details">
             <div class="card-use-meta"><span>{{ selectedCard.rarity ?? 'R' }} · 道具卡</span><span v-if="selectedCard.cardType">{{ selectedCard.cardType }}</span></div>
-            <p v-if="selectedCardCopy.description !== selectedCardCopy.effect" class="card-use-description">{{ selectedCardCopy.description }}</p>
+            <p v-if="!foldCardStory && selectedCardCopy.story" class="card-use-description">{{ selectedCardCopy.story }}</p>
             <p class="card-use-effect">{{ selectedCardCopy.effect }}</p>
-            <blockquote v-if="selectedCard.quote" class="card-use-quote">“{{ selectedCard.quote }}”</blockquote>
+            <details v-if="foldCardStory && (selectedCardCopy.story || selectedCard.quote)" :key="selectedCard.id" class="card-story">
+              <summary>卡牌故事</summary>
+              <p v-if="selectedCardCopy.story" class="card-use-description">{{ selectedCardCopy.story }}</p>
+              <blockquote v-if="selectedCard.quote" class="card-use-quote">“{{ selectedCard.quote }}”</blockquote>
+            </details>
+            <blockquote v-else-if="selectedCard.quote" class="card-use-quote">“{{ selectedCard.quote }}”</blockquote>
           </section>
-          <p v-if="!drafting" class="notice">{{ ['immunity', 'halfPayment', 'release'].includes(selectedCard.kind) ? '这张卡在付款防御或解除限制时使用。' : '当前不能主动使用，可以查看卡牌说明。' }}</p>
+          <p v-if="restricted(selectedCard)" class="notice warning">
+            这张牌暂时受限，不能使用。
+            <span v-for="status in game.me?.crossoverEffects" :key="status" class="town-condition">{{ status }}</span>
+          </p>
+          <p v-else-if="drafting && handCost(selectedCard)" class="notice warning">{{ handCost(selectedCard) }}</p>
+          <p v-else-if="town && !drafting && !RESPONSE_CARDS.includes(selectedCard.kind)" class="notice">
+            {{ !game.isMyTurn ? '等到你的回合，掷骰前可使用。' : game.privateData?.activeCardUsed ? '本回合已出过主动牌。' : '主动牌需在掷骰前使用。' }}
+          </p>
+          <p v-else-if="!drafting" class="notice">{{ ['immunity', 'halfPayment', 'release'].includes(selectedCard.kind) ? '这张卡在付款防御或解除限制时使用。' : '当前不能主动使用，可以查看卡牌说明。' }}</p>
           <section v-if="drafting && targetKind" class="card-use-targets">
             <h3>选择{{ targetKind === 'player' ? '玩家' : '地块' }}</h3><p class="muted">{{ targetHint }}</p>
             <CardTargetPicker :key="selectedCard.id" :options="dialogTargets" :selected="selectedTarget" :second-selected="selectedSecondTarget" :player-target="targetKind === 'player'" :two-players="selectedCard.kind === 'swapAny'" :me-id="game.me?.id" :disabled="!game.canAct" @select="selectDialogTarget" @map="switchTargetMode(true)" />
@@ -767,10 +1055,10 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
       </div>
       <template #footer>
         <button v-if="mapTargeting" type="button" class="button secondary small target-back-list" @click="switchTargetMode(true)">← 重新点选</button>
-        <CardAction :key="selectedCard.id" :card="selectedCard" :target="selectedTarget" :second-target="selectedSecondTarget" :target-label="targetLabel" :has-candidates="!!(eligibleTiles.length || eligiblePlayers.length)" :readonly="!drafting" compact dialog @submitting="submittingCard = $event" @done="cardUsed" @cancel="clearCard" />
+        <CardAction :town="town" :key="selectedCard.id" :card="selectedCard" :target="selectedTarget" :second-target="selectedSecondTarget" :target-label="targetLabel" :has-candidates="!!(eligibleTiles.length || eligiblePlayers.length)" :readonly="!drafting" :hide-timing-hint="town && !drafting" compact dialog @submitting="submittingCard = $event" @done="cardUsed" @cancel="cancelSelection" :return-to-hand="phoneHand" />
       </template>
     </Modal>
-    <Modal :panel-class="['modern-modal', 'choice-use-modal']" v-if="choice" :open="(modal === 'choice' || remoteConstructionChoice) && !fieldMapRequest && !game.opening && !game.settling && !game.cardReveals.length && (!mapTargeting || mapConfirmOpen)" :title="choiceTitle" :close-disabled="remoteConstructionChoice" :wide="!mapTargeting" @close="closeTargetPicker">
+    <Modal :mount-to="townStage" :panel-class="['modern-modal', 'choice-use-modal', town ? mapTargeting ? 'town-decision town-target' : 'town-choice' : '']" v-if="choice" :open="(modal === 'choice' || remoteConstructionChoice) && !fieldMapRequest && decisionReady && (!mapTargeting || mapConfirmOpen)" :title="choiceTitle" :close-disabled="remoteConstructionChoice" :wide="!mapTargeting" @close="closeTargetPicker">
       <p v-if="mapChoice && !mapTargeting" class="map-target-instructions">{{ targetHint }}</p>
       <CardTargetPicker v-if="mapChoice" v-show="!mapTargeting" :key="choice.id" :options="dialogTargets" :selected="selectedTarget" :me-id="game.me?.id" :disabled="!game.canAct" @select="selectDialogTarget" @map="switchTargetMode(true)" />
       <p v-if="game.connection !== 'online'" class="notice warning">连接中断，恢复后继续本次选择。</p>
@@ -780,7 +1068,16 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
         <ContentChoice :key="choice.id" :choice="choice" :tile-id="targetTileId" :target-label="targetLabel" compact dialog @done="modal = null" />
       </template>
     </Modal>
-    <Modal :panel-class="['modern-modal', 'defense-use-modal']" v-if="payment" :open="modal === 'defense' && !game.settling && !game.cardReveals.length" title="本次付款防御" @close="modal = null"><p class="defense-amount">待支付 ¥{{ payment.amount.toLocaleString() }} → <PlayerText :text="creditorName" /></p><template v-if="soulRingAvailable"><p class="notice">十万年魂环：剩余 {{ game.privateData?.soulRingRemaining }} 次免租，剩余 {{ game.privateData?.soulRingTurns }} 个本人回合。可以免除本笔最终租金，也可以保留次数。</p><button class="button primary full" :disabled="!canPlay" @click="game.act({ type: 'paymentDefense', ...(payment.id ? { decisionId: payment.id } : {}), useSoulRing: true })">使用十万年魂环，免除本笔租金</button></template><label class="field">选择防御卡<ThemedSelect v-model="selectedDefense" label="选择防御卡" :options="defenseOptions" /></label><ContentCard v-if="defenseCards.find(card => card.id === selectedDefense)" :content="defenseCards.find(card => card.id === selectedDefense)!" /><p class="muted">本笔至多使用一张防御卡，不占主动次数。</p><button class="button primary full" :disabled="!canPlay" @click="game.act({ type: 'paymentDefense', ...(payment.id ? { decisionId: payment.id } : {}), ...(selectedDefense ? { cardId: selectedDefense } : {}) })">{{ selectedDefense ? '确认使用防御卡' : '不使用道具，继续付款' }}</button></Modal>
+    <Modal :mount-to="townStage" :panel-class="['modern-modal', 'defense-use-modal', town ? 'town-decision' : '']" v-if="payment" :open="modal === 'defense' && decisionReady" :title="noDefense ? '待付账单' : town && payment.type === 'rent' ? '房租防御' : '本次付款防御'" @close="modal = null">
+      <TownBill v-if="bill" v-bind="bill" />
+      <p v-else class="defense-amount">待支付 ¥{{ payment.amount.toLocaleString() }} → <PlayerText :text="creditorName" /></p>
+      <template v-if="soulRingAvailable"><p class="notice">十万年魂环：剩余 {{ game.privateData?.soulRingRemaining }} 次免租，剩余 {{ game.privateData?.soulRingTurns }} 个本人回合。可以免除本笔最终租金，也可以保留次数。</p><button class="button primary full" :disabled="!canPlay" @click="game.act({ type: 'paymentDefense', ...(payment.id ? { decisionId: payment.id } : {}), useSoulRing: true })">使用十万年魂环，免除本笔租金</button></template>
+      <label v-if="!town || defenseCards.length" class="field">选择防御卡<ThemedSelect v-model="selectedDefense" label="选择防御卡" :options="defenseOptions" /></label>
+      <ContentCard v-if="defenseCards.find(card => card.id === selectedDefense)" :content="defenseCards.find(card => card.id === selectedDefense)!" />
+      <p v-if="town && !defenseCards.length" class="muted">手牌中没有可用于本笔费用的防御卡。</p>
+      <p v-else class="muted">本笔至多使用一张防御卡，不占主动次数。</p>
+      <button class="button primary full" :disabled="!canPlay" @click="game.act({ type: 'paymentDefense', ...(payment.id ? { decisionId: payment.id } : {}), ...(selectedDefense ? { cardId: selectedDefense } : {}) })">{{ selectedDefense ? '确认使用防御卡' : noDefense ? '选择支付方式' : '不使用道具，继续付款' }}</button>
+    </Modal>
     <Modal panel-class="modern-modal game-tools-modal" v-if="isGameSession && modal === 'tools'" title="小镇工具箱" @close="modal = null">
       <div class="game-tools-grid">
         <button v-if="game.me && !spectator" class="game-tool peach" @click="modal = 'avatar'"><span class="game-tool-icon" aria-hidden="true"><CharacterPawn :avatar-id="game.me.avatarId" :color="game.me.color" /></span><span>选择角色</span></button>
@@ -791,6 +1088,12 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
         <button class="game-tool peach" @click="inviteFriends"><span class="game-tool-icon" aria-hidden="true">💌</span><span>邀请朋友</span></button>
         <button class="game-tool mint" @click="modal = null; game.copy(`${origin}/watch/${code}`)"><span class="game-tool-icon" aria-hidden="true">🔗</span><span>复制观战链接</span></button>
       </div>
+      <div v-if="town" class="town-guide">
+        <strong>立体棋盘操作</strong>
+        <p>拖动平移，滚轮缩放，右键拖动调整朝向和俯仰。手机可双指捏合、旋转，也能用地图下方的按钮调整视角。</p>
+        <p>点地块看详情。点「数格」查看顺时针前六格，选「跟随」持续追踪行动者，「全图」复位。</p>
+        <p class="town-keys">键盘聚焦棋盘后，方向键换格，回车查看或选中。Q / E 旋转，+ / − 缩放，F 跟随，Home 复位。</p>
+      </div>
     </Modal>
     <Modal panel-class="modern-modal" v-if="modal === 'rules'" title="大富翁玩法说明" wide @close="modal = null"><Rules :legacy-start="game.room?.board[0]?.type === 'start'" :economy="game.room?.economy" :player-count="game.room?.players.length ?? 2" :map-size="isLobby ? game.room?.mapSize ?? 'large' : undefined" :spectator="spectator" :chance-events="game.room?.chanceEventDescriptions" :activity-money="game.room?.activityRotation?.money" /></Modal>
     <Modal panel-class="modern-modal" v-if="modal === 'save' && game.me && !spectator" title="标记当前存档" @close="modal = null"><SaveArchive /></Modal>
@@ -798,10 +1101,11 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
 
 
 
-    <Modal panel-class="modern-modal" v-if="game.me && !spectator" :open="modal === 'trade'" title="交易报价与成交后结果" wide @close="modal = null; tradeEditorVersion++">
+    <Modal :mount-to="townStage" panel-class="modern-modal" v-if="game.me && !spectator" :open="modal === 'trade' && (!town || decisionReady)" title="交易报价与成交后结果" wide @close="closeFinance">
       <TradeEditor ref="tradeEditor" :key="`${game.room?.roomId}:${game.room?.gameId}:${game.me.id}:${tradeEditorVersion}`" :offer-disabled="drafting" @done="modal = null; if ($event) tradeEditorVersion++" />
-      <template v-if="tradeFeedback" #footer>
-        <p class="notice trade-feedback" :class="{ warning: game.privateData?.tradeRejection }" role="status"><PlayerText :text="tradeFeedback" /></p>
+      <template v-if="tradeFeedback || returnToBill" #footer>
+        <p v-if="tradeFeedback" class="notice trade-feedback" :class="{ warning: game.privateData?.tradeRejection }" role="status"><PlayerText :text="tradeFeedback" /></p>
+        <button v-if="returnToBill" type="button" class="button secondary bill-back" @click="closeFinance">返回付款</button>
       </template>
     </Modal>
     <Modal panel-class="modern-modal" v-if="modal === 'avatar' && game.me && !spectator" title="选择角色形象" @close="modal = null"><AvatarPicker /></Modal>
@@ -820,8 +1124,8 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
         </div>
       </form>
     </Modal>
-    <Modal panel-class="modern-modal" v-if="modal === 'bankruptcy' && payment && !spectator" title="结束偿债并清算" @close="modal = null"><p>待支付 ¥{{ payment.amount.toLocaleString() }}，现金加银行可变现资产 ¥{{ liquidationValue.toLocaleString() }}。</p><p class="notice warning">确认后全部地产归还银行，你退出本局竞争。<PlayerText :text="payment.creditorId ? `银行变现所得用于向 ${creditorName} 偿债。` : '剩余现金用于向银行偿债。'" /></p><div class="button-row"><button class="button secondary" @click="modal = null">继续筹款协商</button><button class="button danger" :disabled="!canLiquidate" @click="game.act({ type: 'declareBankruptcy' }).then(ok => { if (ok) modal = null; })">确认清算并退出竞争</button></div></Modal>
-    <Modal panel-class="modern-modal tile-detail-modal" v-if="liveSelectedTile && game.room" :title="`${liveSelectedTile.name}${hasPropertyEffects(liveSelectedTile, game.room.constructionEffects) ? ' ✦' : ''}`" @close="selectedTile = null">
+    <Modal :mount-to="townStage" panel-class="modern-modal" v-if="modal === 'bankruptcy' && payment && !spectator" title="结束偿债并清算" @close="modal = null"><p>待支付 ¥{{ payment.amount.toLocaleString() }}，现金加银行可变现资产 ¥{{ liquidationValue.toLocaleString() }}。</p><p class="notice warning">确认后全部地产归还银行，你退出本局竞争。<PlayerText :text="payment.creditorId ? `银行变现所得用于向 ${creditorName} 偿债。` : '剩余现金用于向银行偿债。'" /></p><div class="button-row"><button class="button secondary" @click="modal = null">继续筹款协商</button><button class="button danger" :disabled="!canLiquidate" @click="game.act({ type: 'declareBankruptcy' }).then(ok => { if (ok) modal = null; })">确认清算并退出竞争</button></div></Modal>
+    <Modal :anchor="tilePoint" :mount-to="townStage" :panel-class="town ? 'modern-modal tile-detail-modal town-detail' : 'modern-modal tile-detail-modal'" v-if="liveSelectedTile && game.room" :title="`${liveSelectedTile.name}${hasPropertyEffects(liveSelectedTile, game.room.constructionEffects) ? ' ✦' : ''}`" @close="selectedTile = null">
       <div class="tile-detail tile-detail-card">
         <div class="tile-detail-hero" :class="`district-${liveSelectedTile.district}`">
           <PropertyArt v-if="liveSelectedTile.type === 'property'" class="tile-detail-art" :level="liveSelectedTile.level" :series="liveSelectedTile.buildingSeries" :mortgaged="liveSelectedTile.mortgaged" />
@@ -830,9 +1134,10 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
           </div>
           <div class="tile-detail-intro">
             <p>{{ liveSelectedTile.name }}{{ hasPropertyEffects(liveSelectedTile, game.room?.constructionEffects) ? ' ✦' : '' }}</p>
-            <span class="tile-detail-location">{{ liveSelectedTile.id }} 号地块</span>
+            <span class="tile-detail-location">{{ liveSelectedTile.id }} 号地块<template v-if="town && liveSelectedTile.type === 'property'"> · {{ districtName(liveSelectedTile) }}</template></span>
+            <strong v-if="town && tileDistance" class="tile-distance">{{ tileDistance }}</strong>
             <span v-if="selectedFlagOwner" class="tile-detail-location">{{ selectedFlagOwner.id === game.me?.id && !spectator ? '我的' : selectedFlagOwner.name + '的' }}起点 · 顺向经过领补给</span>
-            <span v-if="liveSelectedTile.type === 'property'" class="tile-detail-status" :class="{ mortgaged: liveSelectedTile.mortgaged }">{{ liveSelectedTile.mortgaged ? '已抵押' : liveSelectedTile.ownerId ? '已购入' : '待购入' }}</span>
+            <span v-if="liveSelectedTile.type === 'property' && (!town || liveSelectedTile.ownerId)" class="tile-detail-status" :class="{ mortgaged: liveSelectedTile.mortgaged }">{{ liveSelectedTile.mortgaged ? '已抵押' : liveSelectedTile.ownerId ? '已购入' : '待购入' }}</span>
           </div>
         </div>
         <template v-if="liveSelectedTile.type === 'property'">
@@ -843,12 +1148,13 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
           </div>
           <dl class="tile-detail-metrics">
             <div><dt>地产价格</dt><dd>¥{{ liveSelectedTile.price.toLocaleString() }}</dd></div>
-            <div><dt>当前路费</dt><dd>¥{{ landingRentFor(liveSelectedTile, game.room).toLocaleString() }}<template v-if="selectedTileOwner?.jailed && selectedTileOwner.skipTurns > 0"> · 房东服刑中</template></dd></div>
+            <div><dt>{{ town ? selectedTileOwner ? '当前租金' : '参考租金' : '当前路费' }}</dt><dd>¥{{ landingRentFor(liveSelectedTile, game.room).toLocaleString() }}<template v-if="selectedTileOwner?.jailed && selectedTileOwner.skipTurns > 0"> · 房东服刑中</template><template v-else-if="town && liveSelectedTile.treasure"> · 宝藏免租</template></dd></div>
           </dl>
           <dl class="tile-detail-facts">
+            <div v-if="town && selectedTileOwner"><dt>地产估值</dt><dd>¥{{ propertyValue(liveSelectedTile, game.room.economy).toLocaleString() }}</dd></div>
             <div v-if="liveSelectedTile.permanentRentPercent"><dt>永久租金加成</dt><dd>+{{ liveSelectedTile.permanentRentPercent }}%</dd></div>
             <div v-if="game.room && connectedRentPercent(game.room.board, liveSelectedTile)"><dt>连片租金加成</dt><dd>+{{ connectedRentPercent(game.room.board, liveSelectedTile) }}%</dd></div>
-            <div><dt>抵押状态</dt><dd :class="{ 'tile-detail-mortgaged': liveSelectedTile.mortgaged }">{{ liveSelectedTile.mortgaged ? `已抵押 · 赎回 ¥${redeemCost(liveSelectedTile).toLocaleString()}` : '未抵押' }}</dd></div>
+            <div v-if="!town || selectedTileOwner"><dt>抵押状态</dt><dd :class="{ 'tile-detail-mortgaged': liveSelectedTile.mortgaged }">{{ liveSelectedTile.mortgaged ? `已抵押 · 赎回 ¥${redeemCost(liveSelectedTile).toLocaleString()}` : '未抵押' }}</dd></div>
           </dl>
           <div v-if="!spectator && game.me && selectedTileOwner" class="tile-detail-actions">
             <button v-if="liveSelectedTile.ownerId !== game.me.id" type="button" class="button primary" :disabled="!canTrade || selectedTileOwner.bankrupt || isKamui(liveSelectedTile)" @click="tradeSelectedProperty">交易此房产</button>
@@ -856,12 +1162,13 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
           </div>
         </template>
         <p v-else-if="liveSelectedTile.type === 'activity' && liveSelectedTile.activityKind" class="tile-detail-description">{{ ACTIVITY_HINTS[liveSelectedTile.activityKind] }}。停在这里触发活动，经过不触发。</p>
+        <p v-else-if="town && (liveSelectedTile.type === 'chance' || liveSelectedTile.type === 'fortune')" class="tile-detail-description">停在这里，翻开一张{{ liveSelectedTile.type === 'chance' ? '机会' : '财富' }}卡并结算事件。</p>
         <p v-else-if="liveSelectedTile.type === 'supply'" class="tile-detail-description">停在补给站，抽 1 张道具。</p>
         <p v-else-if="liveSelectedTile.type === 'start' || liveSelectedTile.type === 'jail'" class="tile-detail-description">{{ liveSelectedTile.type === 'start' ? `正向经过或最终停在起点，获得 ¥${ruleMoney(game.room?.economy, 'startIncome', 1000).toLocaleString()} 和 ${startCards(game.room?.players.length ?? 2)} 张道具补给；后退经过起点不领奖，后退停在起点可领奖一次。` : '停在此处，跳过下一次个人行动；服刑期间不收租，其他小游戏正常参与，可当场用解控卡解除限制。' }}</p>
         <PropertyEffects :tile="liveSelectedTile" :economy="game.room?.economy" />
       </div>
     </Modal>
-    <OpeningOrder v-if="game.opening && game.room" :players="game.room.players" :turn-order="game.room.turnOrder" :own-id="game.me?.id" :elapsed="game.openingElapsed" :animated="game.openingAnimated" />
+    <OpeningOrder v-if="game.opening && game.room" :town="town" :players="game.room.players" :turn-order="game.room.turnOrder" :own-id="game.me?.id" :elapsed="game.openingElapsed" :animated="game.openingAnimated" />
     <footer v-if="!isLobby" class="room-footer">小小棋盘，大大野心。<span>好运和朋友，都在这里。</span></footer>
   </div>
 </template>
@@ -869,6 +1176,14 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
 <style scoped>
 .field-map-toolbar { position: fixed; z-index: 100; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); padding: 12px 16px; border: 2px solid #e6be80; border-radius: 16px; background: #fff8e8; box-shadow: 0 6px 24px #65441c33; }
 .field-map-toolbar > span { min-width: 0; }
+.field-map-toolbar.on-board {
+  pointer-events: auto; position: absolute; top: 10px; right: 10px; left: auto; transform: none;
+  padding: 0; background: none; border: 0; box-shadow: none;
+}
+.field-map-toolbar.on-board .button {
+  min-height: 36px; padding: 6px 11px; border: 1px solid #ffefb8; font-size: 13px; font-weight: 800;
+  color: #274846; border-radius: 20px; background: #ffe597; box-shadow: 0 2px 5px #14363a38;
+}
 .field-map-toolbar > button { flex-shrink: 0; }
 .trade-feedback { margin: 0; }
 .tile-detail-actions { margin-top: 12px; }
