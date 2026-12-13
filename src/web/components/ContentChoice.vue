@@ -8,6 +8,7 @@ import { computed, ref, watch } from 'vue';
 import type { ContentChoice, GameAction } from '../../shared/types';
 import { useGameStore } from '../stores/game';
 import ContentCard from './ContentCard.vue';
+import ChoiceCard from './ChoiceCard.vue';
 import PlayerText from './PlayerText.vue';
 const props = defineProps<{ choice: ContentChoice; tileId?: number | null; targetLabel: string; compact?: boolean; dialog?: boolean }>();
 const emit = defineEmits<{ done: [] }>();
@@ -55,8 +56,7 @@ async function decide(accept: boolean): Promise<void> {
   <ConstructionChoice v-else-if="choice.type.startsWith('construction_')" :choice="choice" @done="emit('done')" />
   <LandSwapChoice v-else-if="choice.type === 'land_swap'" :choice="choice" :players="game.room?.players ?? []" :board="game.room?.board ?? []" :enabled="enabled" :submit="game.act" @done="emit('done')" />
   <div v-else class="content-choice" :class="{ 'card-selection': choosingCards }">
-    <ContentCard v-if="choice.content && !compact && !choosingCards" :content="choice.content" />
-    <p v-if="choice.prompt" class="notice">{{ choice.prompt }}</p>
+    <ChoiceCard :content="compact || choosingCards ? null : choice.content" :prompt="choice.prompt" />
     <template v-if="choice.type === 'opening_land' && openingLand">
       <p class="notice">前三个个人回合还没有买地，你可以按原价购买 <strong>{{ openingLand.name }}（{{ openingLand.id }} 号）</strong>。购买不会移动角色或触发落点。</p>
       <p v-if="(game.me?.cash ?? 0) < openingLand.price" class="muted">现金不足，请放弃本次购买。</p>

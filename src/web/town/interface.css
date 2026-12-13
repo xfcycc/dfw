@@ -1,0 +1,346 @@
+/* 只在立体模式启用。自定义属性在根节点定义，使地图内和传送至 body 的控件使用同一套零件。 */
+:root.brick-ui {
+  --ink: #143850;
+  --marine: #105484;
+  --navy: #0a365b;
+  --sky: #d2effb;
+  --aqua: #00a397;
+  --gold: #ffcb37;
+  --cream: #fffcf1;
+  --edge: #91b8c8;
+  --socket: inset 0 2px 2px #0e466b21, 0 1px #fff;
+  --plate: inset 0 2px #ffffffbf, inset 0 -2px #183d5c12, 0 3px #84aabc, 0 5px 6px #1636571c;
+  --board: inset 0 3px #ffffffc7, inset 0 -3px #14446919, 0 5px var(--navy), 0 12px 22px #07223945;
+  --stud: radial-gradient(ellipse at 50% 43%, #ffffff3b 0%, #ffffff12 25%, #ffffff86 29%, #14385425 34%, #0b253b38 39%, transparent 43%);
+  --rail-blue: linear-gradient(#257fb5, #125181);
+  --bevel: inset 0 2px #ffffffcc, inset 0 -2px #11375a12;
+  --button-yellow: linear-gradient(#ffdf58, #ffc02c);
+  --button-white: linear-gradient(#fffef7, #faf4dd);
+  --button-red: linear-gradient(#fc6755, #dd3e34);
+  --button-mint: linear-gradient(#29c8ab, #088b82);
+}
+
+/* 可按下的砖键。边缘与承托面分开，按下时短行程下沉。 */
+:root.brick-ui body {
+  color: var(--ink);
+  accent-color: var(--aqua);
+
+  & :is(.home-toolbar .home-tool-button, .home-action, .room-utilities button.button, .lobby-view,
+    .modern-room.lobby-room .cottage-panel .button, .modern-room .room-tag, .modern-room .lobby-back,
+    .modal.chibi-modal .button, .modal .icon-button, .town-dock button, .archives-page .button,
+    .town-session .turn-action-link, .town-session .settlement-entry, .loading-page .button,
+    .hand-pagination button, .activity-modal .button, .field-map-toolbar button, .chat-composer-actions button) {
+    --top: var(--button-white);
+    --foot: #94b4be;
+    --letter: var(--ink);
+    color: var(--letter);
+    background: var(--top);
+    border: 1px solid var(--foot);
+    border-radius: 9px;
+    font-weight: 800;
+    box-shadow: var(--bevel), 0 3px var(--foot), 0 5px 5px #092e4f22;
+    text-shadow: none;
+    transition: transform .13s, filter .13s, box-shadow .13s;
+    touch-action: manipulation;
+    &:is(.primary, .home-create, .town-primary, .needs-confirmation) {
+      --top: var(--button-yellow); --foot: #c3690a; --letter: #542e0e;
+    }
+    &:is(.layout-toggle, .lobby-view, .home-history)[aria-pressed=true] {
+      --top: var(--rail-blue); --foot: var(--navy); --letter: white;
+    }
+    &:is(.manage, .home-watch, .chat-send, .lobby-rename) {
+      --top: var(--button-mint); --foot: #04655f; --letter: white;
+    }
+    &:is(.icon-button, .danger) { --top: var(--button-red); --foot: #a12827; --letter: white; }
+    &:disabled {
+      --top: linear-gradient(#edf2f1,#d6e1e5); --foot: #a0b6c0; --letter: #546d78;
+      opacity: 1; filter: none; box-shadow: var(--bevel), 0 2px var(--foot);
+    }
+    @media (hover: hover) {
+      &:not(:disabled):hover { filter: brightness(1.055); transform: translateY(-1px); }
+    }
+    &:not(:disabled):active { transform: translateY(2px); box-shadow: inset 0 2px 4px #13355a29, 0 1px var(--foot); }
+  }
+  & :is(button, a, summary, input, textarea, select, [tabindex]):focus-visible {
+    outline: 3px solid #086cb7; outline-offset: 2px;
+  }
+  & .toast {
+    border: 2px solid #b5e5eb; border-radius: 10px; background: var(--navy); color: #fff;
+    box-shadow: 0 4px #052540, 0 9px 22px #0e2d4840; font-weight: 700;
+  }
+}
+
+/* 首页的三个入口是独立的长砖，顶部双排扣与积木字牌共用方向。 */
+:root.brick-ui .home-page {
+  & .home-title:has(.brick-wordmark) { width: min(39vw, 55svh, 504px); filter: drop-shadow(0 8px 3px #12416c30); }
+  & .home-toolbar { gap: 10px; }
+  & .home-tool-button { font-size: 13px; }
+  & .home-actions { gap: 17px; }
+  & .home-secondary-actions { gap: 14px; }
+  & .home-action {
+    font-size: 16px; border-radius: 11px;
+    box-shadow: var(--bevel), 0 5px var(--foot), 0 8px 9px #13486c35;
+  }
+  & .home-action::before, & .home-action::after {
+    content: ""; position: absolute; left: 12%; top: -7px; width: 17%; height: 7px;
+    background: var(--top); border: 1px solid var(--foot); border-bottom: 0;
+    border-radius: 4px 4px 0 0; box-shadow: inset 0 2px #ffffff9e; pointer-events: none;
+  }
+  & .home-action::after { left: auto; right: 12%; }
+  & .home-create { min-height: 64px; font-size: 22px; gap: 14px; }
+  & .home-create::before { left: 9%; }
+  & .home-create::after { right: 9%; }
+  & .home-action-arrow { border-radius: 7px; width: 29px; line-height: 30px; background: #e48c1142; box-shadow: var(--socket); }
+  & .home-recent { gap: 10px; }
+  & .home-recent-room {
+    background: #164e75f5; border: 1px solid #83d3ff; border-radius: 8px; box-shadow: 0 3px #103a5d;
+  }
+  & .home-recent :is(a, button) { color: white; }
+  & .home-recent strong { color: #ffe07d; font-size: 12px; }
+  & .home-recent :is(a, button):hover { background: #307ca7; }
+  & .home-recent-remove { border-left: 1px solid #ffffff29; padding: 0 5px; }
+  @media (max-aspect-ratio: 106/100) {
+    & .home-title:has(.brick-wordmark) { width: min(80vw, 31svh, 410px); }
+  }
+  @media (max-width: 560px), (max-height: 560px) {
+    & .home-toolbar { gap: 6px; }
+    & .home-tool-button { font-size: 11px; }
+    & .home-actions { gap: 10px; }
+    & .home-create { min-height: 46px; font-size: 18px; }
+    & .home-secondary-actions .home-action { font-size: 14px; }
+    & .home-action::before, & .home-action::after { top: -5px; height: 5px; }
+    & .home-recent { gap: 5px; margin-top: 16px; }
+  }
+  @media (max-height: 560px) and (orientation: landscape) {
+    & .home-title:has(.brick-wordmark) { width: min(34vw, 45svh); }
+    & .home-secondary-actions { gap: 8px; }
+    & .home-secondary-actions .home-action { font-size: 12px; }
+  }
+}
+
+/* 席位板、选择槽、头像与表单。选中的零件有亮色边框，空座和未放牌的位置凹入底板。 */
+:root.brick-ui {
+  & .modern-room.lobby-room .lobby-fit { overflow: visible; }
+  & .modern-room.lobby-room .cottage-panel, & .loading-page .panel {
+    background: #f4fbff; border: 3px solid var(--navy); border-radius: 17px; box-shadow: var(--board);
+    color: var(--ink);
+  }
+  & .lobby-room .cottage-panel {
+    & .cottage-heading {
+      border-radius: 10px; padding: 7px 10px 10px 15px; background: var(--rail-blue);
+      box-shadow: inset 0 2px #80ceed, 0 3px var(--navy); margin-bottom: 13px;
+      & h1 { color: #fff; font-size: 22px; line-height: 1.22; }
+      & small { color: #fff4ba; font-weight: 800; font-size: 14px; }
+      & .lobby-status { color: white; font-size: 14px; }
+      & .lobby-status.complete { color: #aafad8; }
+      &::after { content: ""; order: 1; flex: 1; height: 24px; background: var(--stud) right / 24px 24px round no-repeat; }
+      & button { order: 2; }
+    }
+    & .lobby-seats { gap: 9px; }
+    & .lobby-seat {
+      border: 2px solid #a0bfd2; border-radius: 11px; padding: 4px;
+      background: var(--cream); box-shadow: var(--plate);
+      &.is-me { border-color: #078675; background: #ddfff4; box-shadow: 0 3px #078675, var(--bevel); }
+      & .seat-identity small { color: #375776; }
+      & .seat-identity strong { font-size: 15px; text-shadow: 0 1px #fff; }
+      & .seat-wait { border: 1px solid #efae36; background: #ffdf78; color: #6c3a13; border-radius: 5px; }
+      & .seat-remove { border-radius: 6px; }
+      &.empty {
+        background: #e3f0f5; color: #486a7e; border: 1px solid #bad4e2; box-shadow: var(--socket);
+        &::before { content: ""; width: 42px; height: 21px; background: var(--stud) 0 0 / 21px; }
+      }
+      &.seat-add {
+        border: 2px dashed #42a895; background: #d7f7ec; color: #056759;
+        &::before { display: none; }
+        &:enabled:hover { background: #c1f8de; }
+      }
+    }
+    & .lobby-toolbar { border-top: 0; padding-bottom: 9px; }
+    & .lobby-chat { border-color: #c5deea; }
+    & .lobby-chat-records { border-radius: 9px; background: #fff; border: 1px solid #afccdc; box-shadow: var(--socket); }
+    & .lobby-bot-controls { margin-bottom: 10px; }
+    & .lobby-avatar-picker .avatar-option { border-radius: 10px; border: 2px solid #aacbd8; }
+    & .lobby-avatar-picker .avatar-option.selected::after { background: #107760; border-radius: 5px; }
+    @media (max-width: 500px) {
+      & .cottage-heading {
+        padding: 5px 6px 7px 9px; gap: 5px;
+        & h1 { font-size: 16px; }
+        & small, & .lobby-status { font-size: 11px; }
+        &::after { display: none; }
+        & button { margin-left: auto; }
+      }
+      & .lobby-seats { gap: 7px; }
+      & .lobby-seat .seat-wait { top: 3px; right: 2px; font-size: 10px; padding: 0 3px; }
+      & .lobby-avatar-picker .avatar-option.selected::after {
+        bottom: 0; right: 0; width: 13px; height: 13px; font-size: 10px; border-radius: 4px 0 0;
+      }
+    }
+    @media (max-width: 354px) {
+      & .lobby-seat:has(.seat-wait) .character-pawn { align-self: flex-start; translate: none; }
+      & .lobby-seat .seat-wait { top: 6px; }
+      & .lobby-toolbar { gap: 4px; }
+      & .map-size-options { flex: 1; gap: 1px; }
+      & .map-size-options button { flex: 1; min-width: 0; padding-inline: 1px; }
+    }
+  }
+  & :is(.lobby-room, .chibi-modal) .avatar-picker {
+    scrollbar-color: #679abb #deedf1;
+    & .avatar-option { border-radius: 10px; color: var(--ink); }
+    & .avatar-option:hover, & .avatar-option.selected {
+      border-color: #008975; background: #dcfff5; color: #006c5c;
+      box-shadow: inset 0 0 0 2px #26c592, 0 2px #038373;
+    }
+    & .avatar-option.selected .character-pawn { background-image: linear-gradient(#ffdc64,#ffc037); }
+  }
+  & .character-pawn:not(.pawn-token) {
+    border-radius: 24%; border-color: #fffbe9;
+    box-shadow: inset 0 2px #ffffff70, 0 2px #204d7099, 0 3px 4px #10335138;
+  }
+  & :is(.modern-room .lobby-toolbar, .modern-room .avatar-selection, .chibi-modal, .town-mode, .room-dashboard)
+    :is(.map-size-options, .tabs, .town-tabs, .record-switch) {
+    border-color: #b3cedb; border-radius: 9px; background: #d6e8f2; box-shadow: var(--socket);
+    & button {
+      border-radius: 6px; color: #345978; font-weight: 750;
+      &:not(:disabled):hover { color: #115f88; background: #f0fffed1; }
+      &:is(.selected, .active, [aria-pressed=true]) {
+        background: var(--rail-blue); color: white; border-color: #144a6b; box-shadow: inset 0 2px #ffffff42, 0 2px var(--navy);
+      }
+    }
+  }
+  & :is(.cottage-panel,.modal.chibi-modal,.loading-page,.archives-page,.room-dashboard,.workbench-center) {
+    & .field { color: #284866; font-weight: 700; }
+    & .field :is(input:not([type=radio],[type=checkbox],[type=range]), select, textarea),
+    & .themed-select, & .room-chat textarea {
+      background: #fff; border: 2px solid #aecbda; box-shadow: var(--socket);
+      color: var(--ink); border-radius: 9px;
+      &:focus-within { border-color: #027db7; background: #fff; }
+    }
+    & .themed-select-trigger { color: var(--ink); background: transparent; border-radius: inherit; }
+    & :is(.muted,.optional) { color: #577089; }
+    & :is(input[type=checkbox], input[type=radio], input[type=range]) { accent-color: var(--aqua); }
+  }
+  & :is(.themed-select-menu, .chat-emoji-popover, .chat-suggestions) {
+    background: #f5fdff; border: 2px solid var(--marine); box-shadow: var(--board); border-radius: 11px; color: var(--ink);
+  }
+  & .themed-select-option[aria-selected=true] { background: #cff1ff; color: var(--navy); }
+}
+
+/* 操作台的底板与地图上的导航键共用深蓝边和琥珀色高亮。 */
+:root.brick-ui .modern-room.town-session {
+  --sea: var(--navy);
+  --parchment: #dceff7;
+  background: #a4d3eb;
+  & .room-header.immersive-header {
+    background: linear-gradient(#f8fdff, #e6f3fa); box-shadow: inset 0 -2px #b7d5e3, 0 3px var(--navy);
+    & .brand { color: var(--ink); }
+    & .brand svg { color: #1477ad; }
+    & .connection-label { color: #365d76; }
+    & .game-utilities .button[aria-pressed=true] { background: var(--rail-blue); color: white; }
+  }
+  & .town-seats button {
+    border: 1px solid #b4d4e6; border-radius: 9px; background: #fff; color: var(--ink);
+    box-shadow: inset 0 -2px #26497311, 0 2px #aac6d4;
+    &[aria-current] {
+      background: var(--button-yellow); border-color: #d88713; color: #512d12; box-shadow: var(--bevel), 0 3px #ba610f;
+    }
+    &:enabled:hover { border-color: var(--seat); box-shadow: var(--bevel), 0 3px var(--seat); }
+    &:enabled:active { transform: translateY(2px); }
+  }
+  & .town-mode .workbench-center, &.detached-dashboard .room-dashboard {
+    background: #dceff7;
+    box-shadow: inset 3px 0 #a3cbe3, -2px 0 #16385660;
+  }
+  & .immersive-board .workbench-center .turn-display {
+    color: white; background: var(--rail-blue); border-radius: 11px;
+    box-shadow: inset 0 2px #6ab6e2, 0 3px var(--navy);
+    & .turn-identity small, & .town-wallet-label { color: #d1efff; }
+    & .turn-wallet dd { color: #ffdf66; }
+    & .turn-wallet-worth dd { color: #fff8df; }
+    & .turn-action-status:not(button) {
+      border-radius: 6px; background: #092e53aa; color: #fff; box-shadow: inset 0 2px #09244750;
+    }
+    & button.turn-action-link { color: var(--ink); background: var(--button-yellow); border-radius: 7px; }
+    & button.turn-action-link :is(strong,small) { color: #623a0a; }
+  }
+  & .workbench-center .dashboard-scroll :is(.city-feed-panel,.dashboard-ranking), & .room-dashboard .city-feed-panel {
+    background: #fffefa; border-radius: 9px; box-shadow: 0 0 0 1px #b3cedd, var(--socket);
+  }
+  & .town-tabs { background: #bddaea; }
+  & .hand-pagination { padding-inline: 2px; color: var(--ink); }
+  & .hand-pagination small { color: #446582; }
+  & .town-card-peek { background: var(--navy); border: 2px solid #d0effb; border-radius: 10px; }
+  & .dashboard-card-rail .empty-hand-slot:not(.sealed-hand-slot) {
+    position: relative; background: #cde4ee; box-shadow: var(--socket); border: 2px solid #a7c9da;
+    color: #557788; border-radius: 9px;
+    &::before, &::after {
+      content: ""; position: absolute; top: 6%; left: 8%; right: 8%; height: 13%;
+      background: var(--stud) left top / 25% 100% repeat-x;
+    }
+    &::after { top: auto; bottom: 6%; }
+  }
+  & .town-dock .town-primary:enabled {
+    background-image: var(--stud), var(--stud), var(--top);
+    background-size: 17px 18px, 17px 18px, auto;
+    background-position: 4px center, right 4px center, center;
+    background-repeat: no-repeat;
+    @media (max-width: 410px), (max-height: 450px) { background: var(--top); }
+  }
+  & .town-dock :is(b,i) { border-radius: 5px; background: #e14d36; }
+  & .mobile-turn .workbench-center .turn-display { border-radius: 9px; }
+  &.detached-dashboard .room-dashboard { box-shadow: inset 0 2px #b3d5e8; }
+  & .field-map-toolbar.on-board { border-radius: 11px; background: var(--navy); color: #fff; }
+}
+
+/* 狭窄观战屏同时保留地图、最近动态和一行完整排名。重连提示允许换行。 */
+@media (orientation: portrait) and (max-width: 580px) {
+  :root.brick-ui .modern-room.town-session.game-session.spectator-page {
+    & .connection-notice { padding: 5px 7px; font-size: 11px; line-height: 1.4; margin-block: 4px; }
+    &.spectator-landscape .town-mode .board-sizer { grid-template-rows: minmax(0,1fr) min(52%, max(226px,41%)); }
+    &.spectator-follow .immersive-layout { grid-template-rows: auto minmax(0,1fr) min(46%, max(175px,38%)); }
+    & .workbench-center .turn-display { padding: 5px 8px; gap: 4px; }
+    & .workbench-center .turn-display > .character-pawn { width: 26px; height: 26px; }
+    & .workbench-center .turn-display .turn-identity {
+      gap: 1px 5px; line-height: 1.25;
+      & strong { font-size: 13px; }
+      & small { font-size: 10px; }
+    }
+    & .workbench-center .board-center-controls { max-height: none; }
+    & .workbench-center .dashboard-grid { grid-template-rows: minmax(0, .84fr) minmax(0, 1.16fr); }
+    & .dashboard-ranking .ranking-row { gap: 1px; padding: 1px 0; }
+    & .dashboard-ranking .ranking-stat { font-size: 11px; line-height: 1.32; }
+    & .ranking-name-line { flex-wrap: nowrap; gap: 2px; }
+    & .ranking-offline { flex: none; padding: 1px 3px; font-size: 10px; }
+    & .dashboard-ranking .ranking-status span { font-size: 10px; padding-block: 0; }
+  }
+}
+
+:root.brick-ui {
+  & :is(.room-chat, .lobby-chat) .chat-composer-actions .brick-icon { width: 24px; height: 24px; }
+  & .chat-composer-actions button:disabled .brick-icon { filter: grayscale(.8); opacity: .66; }
+  & .modern-room :is(.city-feed-panel,.room-chat) .panel-frame { display: none; }
+  & :is(.modern-room.town-session,.modal.chibi-modal) :is(.city-feed-panel,.live-records,.history-entries,.trade-preview) {
+    & :is(h2,h3,.live-record-row p) { color: var(--ink); }
+    & .live-record-feed { scrollbar-color: #91b5cb transparent; }
+    & .live-record-row { border-color: #d1e0e9; }
+    & .live-record-row time { color: #527087; }
+    & .latest-record-button {
+      border: 1px solid #a6c6da; border-radius: 7px; color: var(--marine);
+      background: #f1fbff; box-shadow: var(--plate);
+    }
+    & :is(.card-record-link,.chat-tile-reference) { color: #105d95; text-underline-offset: 2px; }
+    & :is(.card-record-link,.chat-tile-reference):hover { background: #fff0bd; color: #773e0b; }
+  }
+  & .modern-room .ranking-row {
+    border-color: #cbdde5;
+    & .ranking-player small { color: #426077; }
+    & .ranking-stat { color: #17466d; border-color: #abd5e9; background: #e3f4ff; border-radius: 6px; font-variant-numeric: tabular-nums; }
+    & .ranking-stat.cash { background: #d6f8ea; color: #115447; border-color: #8acbb2; }
+    & .ranking-stat.worth { background: #ffefbd; color: #763911; border-color: #f5c458; }
+    & .ranking-stat.cards { background: #f2e5ff; color: #533883; border-color: #c8afe1; }
+    & .ranking-status span { border-radius: 5px; }
+  }
+  & .modern-room .room-dashboard .workbench-center .record-switch button[aria-pressed=true] {
+    background: var(--rail-blue); color: white;
+  }
+  & .modern-room .town-tabs button[aria-pressed=true]:hover { background: #1972a4; color: #fff; }
+}

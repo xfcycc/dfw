@@ -1,6 +1,6 @@
 import {
-  CircleGeometry, Color, DirectionalLight, Group, HemisphereLight, InstancedMesh, Matrix4, MeshLambertMaterial,
-  OrthographicCamera, PCFSoftShadowMap, Raycaster, Scene, ShaderMaterial, Vector2, WebGLRenderer,
+  Color, DirectionalLight, Group, HemisphereLight, InstancedMesh, Matrix4, OrthographicCamera,
+  PCFSoftShadowMap, PlaneGeometry, Raycaster, Scene, ShaderMaterial, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { boardDimensions, isKamui, RULES } from '../../shared/rules';
 import type { ActivityKind, PublicPlayer, Tile } from '../../shared/types';
@@ -9,6 +9,8 @@ import { createTownDie } from './dice';
 import { planThrow, type Toss } from './throw';
 import { type Construction, harbor, mascot, millHeight, Models, primitives, release, sails, wheel, wheelRim, wheelSite } from './models';
 import { sea } from './sea';
+import { plastic } from './bricks';
+import { garden } from './garden';
 import { tileLights, type TileLight } from './lights';
 import { drawingBuffer } from './pixels';
 import { createEffects, type TownFrame } from './effects';
@@ -24,9 +26,8 @@ export interface Piece extends Ground {
 }
 
 /** 局部形变只作用于当前帧的建筑、附加道具和地基。 */
-interface Deformation {
-  build?: Construction; open?: number;
-  lift?: number; turn?: number; stretch?: number; split?: number; sink?: number;
+interface Deformation extends Construction {
+  open?: number; lift?: number; turn?: number; sink?: number;
   shake?: number; scale?: number; iconLift?: number; iconSize?: number;
 }
 export interface Site {
@@ -55,7 +56,7 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
   const figures = new Scene();
   const camera = new OrthographicCamera(-1, 1, 1, -1, .1, 200);
   const shapes = primitives();
-  const material = new MeshLambertMaterial();
+  const material = plastic();
   const sun = new DirectionalLight('#fff4df', 2.16);
   sun.position.set(-9, 16, 8);
   sun.castShadow = true;
@@ -80,11 +81,15 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
     return model.group(shapes, material, false);
   });
   const halo = new Models();
-  halo.add('hoop', '#ffd142', 0, 0, 0, .714, .714, .114, Math.PI / 2);
-  halo.add('hoop', '#fffbd7', 0, .003, 0, .645, .645, .093, Math.PI / 2);
+  // 四个金色角扣贴着当前玩家的棋托，亮色顶面高于地板上的凸点。
+  for (const x of [-1, 1]) for (const z of [-1, 1]) {
+    halo.add('soft', '#ffa916', x * .243, .029, z * .276, .202, .059, .075);
+    halo.add('soft', '#ffce1a', x * .306, .029, z * .176, .076, .059, .138);
+    halo.add('stud', '#fffbd7', x * .304, .065, z * .276, .067, .027, .067);
+  }
   const ring = halo.group(shapes, material, false);
   // 紧贴棋托的暗部与向背光面淡出的软阴影共用一次绘制。走格时只更新实例，不重算整城的阴影图。
-  const shades = new InstancedMesh(new CircleGeometry(.39, 32).rotateX(-Math.PI / 2), new ShaderMaterial({
+  const shades = new InstancedMesh(new PlaneGeometry(.815, .766).rotateX(-Math.PI / 2), new ShaderMaterial({
     transparent: true, depthWrite: false,
     vertexShader: `
       varying vec2 p;
@@ -95,13 +100,15 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
     fragmentShader: `
       varying vec2 p;
       void main() {
-        float contact = 1.0 - smoothstep(.65, .79, length(p + vec2(.08, .055)));
-        float shade = 1.0 - smoothstep(.45, 1.0, length(p));
+        vec2 q = abs(p) - vec2(.534, .476);
+        float d = length(max(q,0.)) + min(max(q.x,q.y),0.);
+        float contact = 1.0 - smoothstep(.04, .23, d);
+        float shade = 1.0 - smoothstep(-.15, .457, d);
         gl_FragColor = vec4(.11, .07, .15, .28 * contact + .31 * shade);
       }`,
   }), RULES.maxPlayers);
   shades.frustumCulled = false;
-  const shadow = new Matrix4();
+  const shadow = new Matrix4(), shadowScale = new Vector3();
   const joint = new Matrix4(), jointTurn = new Matrix4(), jointOffset = new Matrix4();
   const dice = createTownDie(shapes, material);
   const effects = createEffects(shapes, material);
@@ -109,6 +116,7 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
   scene.add(ocean.surface, dice.village, ride, ...boats, effects.light);
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   let backdrop = new Group(), blocks = new Group();
+  let visitors: ReturnType<typeof garden> | undefined;
   let count = 0, signature = '';
   const blades = sails();
   const mills: Group[] = [];
@@ -118,7 +126,8 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
   let previous: Tile[] = [];
   let lastActivities: Record<number, ActivityKind> = {};
   let lights: ReturnType<typeof tileLights> | undefined;
-  let building: Group | undefined, builtAt = 0;
+  const assembling: Site[] = [];
+  let builtAt = 0;
   const pawns = new Map<string, ReturnType<typeof mascot>>();
   const ray = new Raycaster(), cursor = new Vector2();
   let centers: Ground[] = [];
@@ -151,10 +160,13 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
       scene.add(lights.mesh);
       const { columns, rows } = boardDimensions(count);
       release(backdrop);
-      backdrop = harbor(columns, rows).group(shapes, material);
+      const flowers: Ground[] = [];
+      backdrop = harbor(columns, rows, flowers).group(shapes, material);
       scene.add(backdrop);
       ocean.extent.set(columns / 2, rows / 2);
       const island = Math.min(columns, rows) / 2 - 1.63;
+      visitors = garden(shapes, material, island, flowers);
+      backdrop.add(visitors.group);
       dice.arrange(island);
       const site = wheelSite(island);
       ride.position.set(site.x, site.y, site.z);
@@ -182,8 +194,8 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
     mills.length = 0;
     sites.length = 0;
     shifts.clear();
-    const lots = new Models(), changed = new Models();
-    building = undefined;
+    const lots = new Models();
+    assembling.length = 0;
     for (const tile of board) {
       const { x, z } = points[tile.id];
       const before = previous[tile.id];
@@ -191,29 +203,26 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
       const newActivity = tile.type === 'activity' && lastActivities[tile.id] !== activities[tile.id];
       const growth = !!before && !casting && !reduced.matches && !document.hidden &&
         (newActivity || tile.level > before.level || tile.ownerId && !before.ownerId);
-      if (growth) building ??= new Group();
       const base = new Models();
       base.slab(tile, 0, 0, color);
       const ground = lots.mountLot(base, x, z, 1);
       // 有人停留时给棋子让出前排。地标、风车叶片和道具使用同一个局部坐标系。
       const pose = lotPose(points[tile.id], residents.get(tile.id)?.length);
-      const district = growth ? changed : lots;
       const decor = new Models(), icons = new Models(), lid = new Models();
       decor.lot(tile, 0, 0, lid, activities[tile.id], color);
       icons.effects(tile, 0, 0);
-      const place = district.mountLot(decor, pose.x, pose.z, pose.scale);
-      const mark = district.mountLot(icons, pose.x, pose.z, pose.scale);
+      const place = lots.mountLot(decor, pose.x, pose.z, pose.scale);
+      const mark = lots.mountLot(icons, pose.x, pose.z, pose.scale);
       const lidHeight = lid.height();
-      const cover = lidHeight ? district.mountLot(lid, pose.x, pose.z, pose.scale) : undefined;
+      const cover = lidHeight ? lots.mountLot(lid, pose.x, pose.z, pose.scale) : undefined;
       const rotor = tile.buildingSeries === 'windmill' && tile.level && !isKamui(tile) ? blades.group(shapes, material, false) : null;
       if (rotor) {
         rotor.position.set(pose.x, millHeight(tile.level) * pose.scale, pose.z + .323 * pose.scale);
         rotor.scale.setScalar(pose.scale);
         mills.push(rotor);
-        if (growth) building?.add(rotor);
       }
       sites[tile.id] = { pose, tile, height: Math.max(decor.height(), lidHeight), floor: 0, move: (change = {}) => {
-        const { turn = 0, stretch = 1, open = 0, sink = 0, shake = 0, lift = 0, scale = 1, iconLift = 0, iconSize = 1 } = change;
+        const { turn = 0, open = 0, sink = 0, shake = 0, lift = 0, scale = 1, iconLift = 0, iconSize = 1 } = change;
         const home = sites[tile.id].pose, size = home.scale * scale, left = home.x + shake;
         if (sites[tile.id].floor !== sink) {
           sites[tile.id].floor = sink;
@@ -225,27 +234,24 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
           const hinge = tile.type === 'fortune'
             ? joint.makeTranslation(0, .28, -.25).multiply(jointTurn.makeRotationX(-open * .99)).multiply(jointOffset.makeTranslation(0, -.28, .25))
             : joint.makeRotationZ(-open * .64).setPosition(.061 * open, .31 * open, -.16 * open);
-          cover(left, home.z, size, sink + lift, turn, { hinge });
+          cover(left, home.z, size, sink + lift, turn, { hinge, assemble: change.assemble });
         }
         mark(left, home.z, size * iconSize, sink + lift + iconLift, turn);
         if (rotor) {
-          rotor.position.set(left + Math.sin(turn) * .323 * size, sink + lift + millHeight(tile.level) * size * stretch,
+          rotor.position.set(left + Math.sin(turn) * .323 * size, sink + lift + millHeight(tile.level) * size,
             home.z + Math.cos(turn) * .323 * size);
           rotor.rotation.y = turn;
-          rotor.scale.setScalar(size);
+          rotor.scale.setScalar(size * Math.max(.001, Math.min(1, ((change.assemble ?? 1) - .64) * 3.5)));
         }
       } };
+      if (growth) assembling.push(sites[tile.id]);
     }
-    // 本次新建的整批建筑共用一次高度动画。下次棋盘变化时并回静态实例。
+    // 新房与其他街景共用同一批实例，只给变化中的格子写入拼装姿态。
     previous = board;
     lastActivities = activities;
     blocks = lots.group(shapes, material);
-    if (building) {
-      building.add(changed.group(shapes, material));
-      builtAt = performance.now();
-      blocks.add(building);
-    }
-    for (const rotor of mills) if (!rotor.parent) blocks.add(rotor);
+    if (assembling.length) builtAt = performance.now();
+    for (const rotor of mills) blocks.add(rotor);
     scene.add(blocks);
     renderer.shadowMap.needsUpdate = true;
   }
@@ -296,6 +302,7 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
   function paint(now: number): void {
     const t = reduced.matches ? 0 : now / 1000;
     ocean.time.value = t;
+    visitors?.paint(t, !!toss);
     dice.paint(toss, now);
     // 走到下一格前逐渐让出落脚处。旧地块等棋子离开再回位，避免建筑从脚底穿过。
     for (const [id, { from, to, start }] of shifts) {
@@ -310,26 +317,26 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
     turnWheel(now);
     lastPaint = now;
     for (const rotor of mills) rotor.rotation.z = .79 + rotor.position.x - t * .916;
-    if (building) {
-      const progress = reduced.matches ? 1 : Math.min(1, Math.max(0, (now - builtAt) / 545));
-      building.scale.y = 1 + .92 * (progress - 1) ** 2 * (2.6 * progress - 1);
+    if (assembling.length) {
+      const progress = reduced.matches ? 1 : Math.min(1, Math.max(0, (now - builtAt) / 618));
+      for (const site of assembling) site.move({ assemble: progress });
       if (progress === 1) {
-        building = undefined;
+        assembling.length = 0;
         renderer.shadowMap.needsUpdate = true;
       }
     }
-    for (const { model: pawn, body, eyes, hand } of pawns.values()) {
+    for (const { model: pawn, body, eyes, hand, left, waist } of pawns.values()) {
       const jump = Math.max(0, Math.min(.46, pawn.position.y));
-      body.rotation.set(0, 0, 0);
-      body.position.y = 0;
-      hand.rotation.set(0, 0, 0);
       const breathe = reduced.matches ? 0 : Math.sin(t * 3.7 + pawn.id) * .016;
-      body.scale.y = 1 + jump * .215 + breathe;
+      body.rotation.set(breathe - jump * .26, 0, 0);
+      body.position.y = waist;
+      hand.rotation.set(-jump * 1.77, 0, jump * .81);
+      left.rotation.set(jump * 1.77, 0, -jump * .81);
       const blink = (t + pawn.id * .61) % 4.16;
       eyes.scale.y = eyes.userData.asleep ? .13 : reduced.matches ? 1 : Math.max(.1, Math.min(1, Math.abs(blink - 2) * 10.5));
     }
     if (effects.paint(now, frame, players, pawns, sites, centers, reduced.matches)) renderer.shadowMap.needsUpdate = true;
-    // 地基被砸下时，棋托、角色、阴影和选中环一起下沉，离地中的角色不受地面起伏影响。
+    // 地基被砸下时，棋托、角色、阴影和角扣一起下沉，离地中的角色不受地面起伏影响。
     shades.count = 0;
     ring.visible = false;
     for (const piece of players) {
@@ -338,11 +345,13 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
       pawn.position.y = piece.elevation + (piece.elevation ? 0 : floor);
       if (piece.active && piece.elevation < .62) {
         ring.visible = true;
-        ring.position.set(piece.x, floor + .006, piece.z);
+        ring.position.set(piece.x, floor + .002, piece.z);
+        ring.rotation.y = pawn.rotation.y;
         ring.scale.setScalar(piece.size);
       }
       const size = piece.size * Math.max(0, 1 - piece.elevation * .618);
-      shades.setMatrixAt(shades.count++, shadow.makeScale(size, 1, size).setPosition(piece.x + .031 * size, floor + .002, piece.z - .022 * size));
+      shadow.makeRotationY(pawn.rotation.y).scale(shadowScale.set(size, 1, size));
+      shades.setMatrixAt(shades.count++, shadow.setPosition(piece.x + .016 * size, floor + .002, piece.z - .012 * size));
     }
     shades.instanceMatrix.needsUpdate = true;
     boats.forEach((boat, index) => {
@@ -362,7 +371,7 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
   function idle(now: number): void {
     raf = 0;
     if (covered || document.hidden || reduced.matches) return;
-    if (buffer.sample(now) || (!cameraAnimating() && now - lastPaint >= (toss || building || effects.active() ? 14 : 48))) paint(now);
+    if (buffer.sample(now) || (!cameraAnimating() && now - lastPaint >= (toss || assembling.length || effects.active() ? 14 : 48))) paint(now);
     raf = requestAnimationFrame(idle);
   }
   /** 无入参，页面重新可见或动效偏好变化后恢复闲时动画，无返回值。 */
@@ -413,7 +422,7 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
       pawn.rotation.z = -jump * piece.direction * .39;
       pawn.rotation.x = jump * .18;
       pawn.position.set(piece.x, piece.elevation, piece.z);
-      pawn.scale.set(piece.size * (1 - jump * .114), piece.size, piece.size);
+      pawn.scale.setScalar(piece.size);
     }
     paint(performance.now());
     wake();

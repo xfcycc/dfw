@@ -1,14 +1,15 @@
 import {
-  Color, DynamicDrawUsage, Group, InstancedMesh, MeshBasicMaterial, Object3D, PointLight, ShaderMaterial,
-  TorusGeometry, Vector3, type ColorRepresentation, type MeshLambertMaterial,
+  BoxGeometry, Color, DynamicDrawUsage, Group, InstancedMesh, MeshBasicMaterial, Object3D, PointLight, ShaderMaterial,
+  Vector3, type ColorRepresentation, type Material,
 } from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { type primitives, release, type Shape } from './models';
 
 type Part = Shape | 'shell' | 'pool' | 'spark' | 'thread' | 'band';
 const up = new Vector3(0, 1, 0);
 
 /** 输入棋盘共用几何体和材质，返回可重复使用的实例批次。光晕、护罩和实体共用棋盘深度。 */
-export function particles(shapes: ReturnType<typeof primitives>, material: MeshLambertMaterial) {
+export function particles(shapes: ReturnType<typeof primitives>, material: Material) {
   const stage = new Group();
   const light = new PointLight(0xffffff, 0, 2.25);
   const fill = light.clone();
@@ -56,8 +57,10 @@ export function particles(shapes: ReturnType<typeof primitives>, material: MeshL
         #include <colorspace_fragment>
       }`,
   });
-  const geometries = { ...shapes, shell: shapes.round, pool: shapes.dot, spark: shapes.leaf, thread: shapes.drum,
-    band: new TorusGeometry(.484, .016, 6, 48) };
+  // 一整圈由错开接缝的短砖组成。仍然只交给显卡一个环实例，传送和多人换位也共用。
+  const band = mergeGeometries(Array.from({ length: 16 }, (_, i) =>
+    new BoxGeometry(.158, .043, .096).translate(0, .476, 0).rotateZ(i * Math.PI / 8)));
+  const geometries = { ...shapes, shell: shapes.cap, pool: shapes.dot, spark: shapes.soft, thread: shapes.box, band };
   const batches = new Map<Part, InstancedMesh>();
   const part = new Object3D(), color = new Color(), direction = new Vector3();
   part.rotation.order = 'YXZ';

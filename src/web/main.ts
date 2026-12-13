@@ -7,6 +7,9 @@ import RoomView from './views/RoomView.vue';
 import Archives from './views/Archives.vue';
 import './style.css';
 import './card-art.css';
+import './town/interface.css';
+import './town/panels.css';
+import './town/cards.css';
 
 const router = createRouter({
   history: createWebHistory(),

@@ -5,14 +5,20 @@ import { useAudioEnvironment } from './audio';
 import { useNotificationEnvironment } from './notifications';
 import './audio-effects.css';
 import './holiday-theme.css';
-import { onMounted, onUnmounted, watch } from 'vue';
+import { onMounted, onUnmounted, provide, watch } from 'vue';
+import { townView, useBoardView } from './town/preference';
 import { activeHoliday, holidayTheme, startHolidayClock } from './holiday-theme';
 import HolidayPreview from './components/HolidayPreview.vue';
 const game = useGameStore();
 const route = useRoute();
+const { town } = useBoardView();
+provide(townView, town);
+watch(town, enabled => {
+  document.documentElement.classList.toggle('brick-ui', enabled);
+}, { immediate: true });
 let stopHolidayClock: (() => void) | undefined;
 onMounted(() => { stopHolidayClock = startHolidayClock(); });
-onUnmounted(() => { stopHolidayClock?.(); });
+onUnmounted(() => { stopHolidayClock?.(); document.documentElement.classList.remove('brick-ui'); });
 watch(activeHoliday, value => {
   if (value) document.documentElement.dataset.holiday = value;
   else delete document.documentElement.dataset.holiday;

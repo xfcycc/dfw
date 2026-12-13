@@ -1,10 +1,16 @@
 <script setup lang="ts">
+import { inject } from 'vue';
+import { townView } from '../town/preference';
 import type { ContentResult } from '../../shared/types';
 import frameSources from '../card-frames.json';
 const props = withDefaults(defineProps<{ rarity?: ContentResult['rarity'] }>(), { rarity: 'R' });
+const town = inject(townView, undefined);
 </script>
 <template>
-  <span class="card-ornament" aria-hidden="true">
+  <span v-if="town" class="kit-frame" aria-hidden="true">
+    <b>{{ rarity }}</b><i v-for="n in 4" :key="n"></i>
+  </span>
+  <span v-else class="card-ornament" aria-hidden="true">
     <svg class="card-frame-cap" viewBox="0 0 1254 376"><image :href="frameSources[props.rarity]" width="1254" height="1254" /></svg>
     <svg class="card-frame-side" viewBox="0 376 376 502" preserveAspectRatio="none"><image :href="frameSources[props.rarity]" width="1254" height="1254" /></svg>
     <span></span>

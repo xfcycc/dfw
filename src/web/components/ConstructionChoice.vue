@@ -6,6 +6,7 @@ import { buildCost, isKamui, RULES } from '../../shared/rules';
 import ThemedSelect from './ThemedSelect.vue';
 import MapTileSelect from './MapTileSelect.vue';
 import ContentCard from './ContentCard.vue';
+import ChoiceCard from './ChoiceCard.vue';
 
 const props = defineProps<{ choice: ContentChoice }>();
 const emit = defineEmits<{ done: [] }>();
@@ -60,8 +61,7 @@ async function submit(accept: boolean): Promise<void> {
 
 <template>
   <div class="content-choice">
-    <ContentCard v-if="choice.content" :content="choice.content" />
-    <p class="notice">{{ choice.prompt ?? choice.content?.effect }}</p>
+    <ChoiceCard :content="choice.content" :prompt="choice.prompt ?? choice.content?.effect" />
     <template v-if="kind !== 'remoteConstruction' && (!remote || tiles.length)">
       <label v-if="resonance" class="field">共鸣中心<MapTileSelect v-model="first" label="共鸣中心" :options="options('')" :highlighted-tile-ids="resonancePreview.map(t => t.id)" /></label>
       <label v-else class="field">{{ remote ? '选择要升级的地产' : two ? '第一处地产' : '建设地产' }}<MapTileSelect v-model="first" :label="remote ? '选择要升级的地产' : '第一处建设地产'" :options="options(secondNeeded ? second : '')" /></label>

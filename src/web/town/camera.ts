@@ -12,7 +12,7 @@ export interface View extends Ground {
 
 /** 输入同格序号与人数，返回棋托偏移及比例。特效、普通走格和换位使用相同的脚下坐标。 */
 export function seatOnTile(slot: number, count: number) {
-  if (count === 1) return { size: .798, x: -.205, z: .16 };
+  if (count === 1) return { size: .798, x: -.192, z: .105 };
   // 四人采用错开的双排座，避免前排玩家正好挡住后排中间的脸。
   if (count === 4) return { size: .478, x: (slot % 2 - .5) * .403 + (slot < 2 ? -.07 : .07), z: slot < 2 ? -.042 : .312 };
   const cols = Math.min(3, count), row = Math.floor(slot / cols);
@@ -207,7 +207,8 @@ export function useTownCamera(points: Ref<Ground[]>, actor: Ref<number>, follow:
         const corner = points.value[0];
         const alongZ = Math.max(0, 1 + Math.abs(focus.x) + corner.x) * Math.cos(next.yaw) ** 4;
         const alongX = Math.max(0, 1 + Math.abs(focus.z) + corner.z) * Math.sin(next.yaw) ** 4;
-        next.pitch += (1.045 - next.pitch) * Math.max(alongZ, alongX);
+        // 方形棋托的前角比原来的圆托更靠外。只在顺着长街看时抬高，横看保持低机位。
+        next.pitch += (1.22 - next.pitch) * Math.max(alongZ, alongX);
       }
       next.scale ||= Math.max(fitScale(next, points.value.length), Math.min(nearScale(next), next.width / 4.1, next.height / 2.85));
       // 镜头向城内留出空间，拐弯时连续转向。

@@ -23,6 +23,7 @@ async function select(avatarId: string): Promise<void> { await game.act({ type: 
         :key="avatar.id"
         type="button"
         class="avatar-option"
+        :title="avatar.name"
         :class="{ selected: (game.me?.avatarId ?? 'explorer') === avatar.id }"
         :aria-pressed="(game.me?.avatarId ?? 'explorer') === avatar.id"
         :disabled="game.connection !== 'online' || game.busy || !game.me"

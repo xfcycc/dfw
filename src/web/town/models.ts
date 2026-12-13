@@ -1,29 +1,37 @@
-import { BoxGeometry, CircleGeometry, Color, CylinderGeometry, DodecahedronGeometry, Group, InstancedMesh, Matrix4, type Material, type MeshLambertMaterial, Object3D, SphereGeometry, TorusGeometry, type BufferGeometry } from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { BoxGeometry, CircleGeometry, Color, CylinderGeometry, DodecahedronGeometry, Group, InstancedMesh, Matrix4, type Material, Object3D, SphereGeometry, TorusGeometry, type BufferGeometry } from 'three';
 import type { ActivityKind, Tile } from '../../shared/types';
 import { AVATARS } from '../../shared/avatars';
+import { brickShapes, shade } from './bricks';
 
 const cream = '#fff2d7', gold = '#ffbe2d', wood = '#985038', ink = '#2b4255', glass = '#5bc6db';
-export const roofs = ['#ed5543', '#168a99', '#476ac1', '#dc6487'];
-const grass = ['#a6dc68', '#70d9b7', '#a9c6fb', '#ffc493'];
+export const roofs = ['#ef4238', '#008c9c', '#3564cf', '#e74583'];
+const grass = ['#94d842', '#53d3af', '#83c7ff', '#ffb367'];
 
 /** 无入参，创建单个场景共用的基础几何体，随渲染器统一释放。 */
 export function primitives() {
-  return {
-    box: new BoxGeometry(), soft: new RoundedBoxGeometry(1, 1, 1, 1, .12),
+  const shapes = {
+    ...brickShapes(), box: new BoxGeometry(),
     round: new SphereGeometry(.5, 16, 10), leaf: new DodecahedronGeometry(.5),
-    dice: new RoundedBoxGeometry(1, 1, 1, 4, .142), dot: new CircleGeometry(.5, 28),
+    dot: new CircleGeometry(.5, 28),
     drum: new CylinderGeometry(.5, .5, 1, 16), rim: new CylinderGeometry(.5, .5, 1, 40),
     cone: new CylinderGeometry(.025, .5, 1, 10),
     sector: new CylinderGeometry(.022, .5, 1, 3, 1, true, 0, Math.PI / 4),
+    tent: new CylinderGeometry(.5, .5, 1, 3).rotateX(-Math.PI / 2)
+      .translate(0, -.125, 0).scale(2 / Math.sqrt(3), 4 / 3, 1),
     roof: new CylinderGeometry(0, .71, 1, 4).rotateY(Math.PI / 4),
     hoop: new TorusGeometry(.44, .06, 6, 24), taper: new CylinderGeometry(.32, .5, 1, 12),
   };
+  for (const shape of Object.values(shapes)) if (!shape.hasAttribute('color')) shade(shape);
+  return shapes;
 }
 export type Shape = keyof ReturnType<typeof primitives>;
 export const storey = .255;
-/** 普通住宅的实际模型层数、已搭好层数和临时吊起屋顶的高度。 */
-export interface Construction { levels: number; built: number; lift: number }
+/** 拼装进度、普通住宅的楼层与屋顶姿态、当前要拆下的局部高度区间。 */
+export interface Construction {
+  assemble?: number;
+  build?: { levels: number; built: number; lift: number };
+  split?: { from: number; to: number; progress: number };
+}
 
 /** 按几何体合并同一批布景，颜色和变换存入实例，避免每棵树都发起绘制。 */
 export class Models {
@@ -54,9 +62,10 @@ export class Models {
   /** 无入参，返回最高部件的局部高度，让击中位置随不同屋顶和楼层改变。 */
   height(): number {
     let top = 0;
-    for (const parts of this.batches.values()) for (const { matrix } of parts) {
+    for (const [shape, parts] of this.batches) for (const { matrix } of parts) {
       const m = matrix.elements;
-      top = Math.max(top, m[13] + .5 * (Math.abs(m[1]) + Math.abs(m[5]) + Math.abs(m[9])));
+      const stud = shape === 'peg' || shape === 'brick' || shape === 'plate' ? .236 * Math.max(0, m[5]) : 0;
+      top = Math.max(top, m[13] + .5 * (Math.abs(m[1]) + Math.abs(m[5]) + Math.abs(m[9])) + stud);
     }
     return top;
   }
@@ -68,32 +77,44 @@ export class Models {
     // 格子内的树、房屋和附加标记共享局部变换。走格时仅写这些矩阵，避免反复销毁全图缓冲。
     const base = new Matrix4(), result = new Matrix4();
     return (left: number, depth: number, size: number, lift = 0, yaw = 0,
-      change?: { stretch?: number; split?: number; build?: Construction; hinge?: Matrix4 }) => {
-      const { stretch = 1, split = 0, build, hinge } = change ?? {};
-      base.makeRotationY(yaw).scale(this.part.scale.set(size, size * stretch, size)).setPosition(left, lift, depth);
+      change?: Construction & { hinge?: Matrix4 }) => {
+      const { split, build, hinge } = change ?? {};
+      base.makeRotationY(yaw).scale(this.part.scale.setScalar(size)).setPosition(left, lift, depth);
       if (hinge) base.multiply(hinge);
       for (const { shape, parts, first } of ranges) {
         const mesh = this.meshes.get(shape)!;
         parts.forEach((part, i) => {
           result.multiplyMatrices(base, part.matrix);
+          const local = part.matrix.elements, y = local[13];
+          let progress = change?.assemble, layer = y, drop = .64;
           if (build) {
-            // 屋顶和烟囱一起吊起。每层的墙、窗台和外檐从各自的楼板长出，原有楼层不缩放。
-            const y = part.matrix.elements[13];
+            // 吊起的屋顶下只拼入新增楼层。旧墙、门窗和地基留在原位。
             if (y >= build.levels * storey - .001) {
               result.elements[13] += (build.lift + storey * (build.built - build.levels)) * size;
             } else {
               const level = Math.floor(y / storey);
-              const k = Math.max(.001, Math.min(1, build.built - level));
-              result.elements[13] -= (1 - k) * (y - storey * level) * size;
-              result.elements[5] *= k;
+              progress = build.built - level;
+              layer = (y / storey - level) * .68;
+              drop = .177;
             }
           }
-          if (split) {
-            // 真实的门窗、屋瓦和墙体从各自原位分离，越高的楼层位移越大。
-            const h = part.matrix.elements[13], delta = split * size * (.12 + h * .48);
-            result.elements[12] += Math.sin(i * 2.4 + h) * delta;
-            result.elements[13] += delta * (.3 + i % 3 * .23);
-            result.elements[14] += Math.cos(i * 2.4 + h) * delta;
+          if (progress != null && progress < 1) {
+            // 按高度和左右位置错开下落，最后一小段轻弹咬合。砖体只做等比入场，不拉长窗框和凸点。
+            const delay = Math.min(.53, .59 * layer) + (local[12] > 0 ? .067 : 0);
+            const u = Math.max(0, Math.min(1, (progress - delay) / .4));
+            const fall = Math.min(1, u / .8);
+            const rebound = Math.max(0, u - .8) * 5;
+            const travel = (1 - fall * fall) + .24 * rebound * (1 - rebound);
+            result.elements[13] += size * drop * travel;
+            result.elements[12] += size * local[12] * travel * .46;
+            result.scale(this.part.scale.setScalar(Math.max(.001, Math.min(1, u * 3))));
+          }
+          if (split && y >= split.from && y < split.to) {
+            // 先让门窗和墙砖绕各自中心翻出，最后收小。预乘旋转，避免长砖在翻转时被拉歪。
+            const u = split.progress, delta = u * (.14 + y * .46), a = i * 2.4 + y;
+            result.makeRotationZ(Math.sin(a) * u * 1.34).multiply(part.matrix);
+            result.setPosition(local[12] + Math.sin(a) * delta, y + delta * (.3 + i % 3 * .23), local[14] + Math.cos(a) * delta);
+            result.premultiply(base).scale(this.part.scale.setScalar(Math.max(.001, 1 - u ** 4)));
           }
           mesh.setMatrixAt(first + i, result);
         });
@@ -125,27 +146,29 @@ export class Models {
     return group;
   }
 
-  /** 输入树根、树高和树冠颜色，添加错落的枝叶和树荫，无返回值。 */
+  /** 输入树根、树高和主色，用错开的枝块与四粒顶砖拼成树冠，无返回值。 */
   tree(x: number, y: number, z: number, h: number, color = '#268d60'): void {
-    this.add('drum', wood, x, y + h * .27, z, h * .135, h * .54);
-    this.add('leaf', color, x, y + h * .65, z, h * .77, h * .83);
-    this.add('leaf', color, x + .16 * h, y + .64 * h, z + .16 * h, h * .45, h * .57);
-    this.add('leaf', color === '#ff92a4' ? '#ffbaab' : '#95cc40', x - .09 * h, y + .85 * h, z + .07 * h, h * .5, h * .4);
+    const tip = color === '#ff92a4' || color === '#fa88a1' ? '#ffc2ba' : '#9bda36';
+    this.add('soft', wood, x, y + h * .208, z, h * .169, h * .416, h * .169);
+    this.add('soft', color, x, y + h * .484, z, h * .59, h * .206, h * .64);
+    this.add('brick', color, x, y + h * .686, z, h * .779, h * .21, h * .493);
+    this.add('brick', color, x + .079 * h, y + h * .698, z + h * .328, h * .419, h * .206, h * .197);
+    this.add('plate', tip, x - h * .061, y + h * .895, z, h * .47, h * .211, h * .454);
   }
 
-  /** 输入底部坐标和树高，由两层枝叶组成海松，无返回值。 */
+  /** 输入底部坐标和树高，用三层逐渐收窄的绿砖搭出海松，无返回值。 */
   pine(x: number, y: number, z: number, h: number): void {
-    this.add('drum', wood, x, y + .21 * h, z, h * .115, .44 * h);
-    this.add('cone', '#13745a', x, y + h * .49, z, h * .62, h * .58);
-    this.add('cone', '#32aa71', x, y + h * .78, z, h * .5, h * .57);
+    this.add('soft', wood, x, y + .128 * h, z, h * .142, .256 * h, h * .142);
+    this.add('soft', '#08735b', x, y + h * .374, z, h * .602, h * .24, h * .602);
+    this.add('plate', '#079c67', x, y + h * .609, z, h * .426, h * .239, h * .426);
+    this.add('peg', '#56c943', x, y + h * .853, z, h * .234, h * .252, h * .234);
   }
 
   /** 输入地面坐标和花色，添加一小丛花草，无返回值。 */
   flowers(x: number, y: number, z: number, tint: string): void {
-    this.add('leaf', '#459b4b', x, y + .055, z, .23, .19, .17);
-    this.add('leaf', '#80bc3d', x + .09, y + .047, z + .04, .18, .14, .16);
-    this.add('round', tint, x, y + .135, z + .025, .078);
-    this.add('round', cream, x + .102, y + .112, z + .04, .064);
+    this.add('brick', '#328a42', x + .036, y + .045, z + .024, .235, .09, .132);
+    this.add('stud', tint, x - .023, y + .12, z + .024, .101, .06, .101);
+    this.add('stud', cream, x + .094, y + .111, z + .024, .083, .044, .083);
   }
 
   /** 输入地块及地面坐标，根据所属街区布置花园、松林和海滩休憩区，无返回值。 */
@@ -157,14 +180,16 @@ export class Models {
     // 出售前保留中央的空地，买入后用业主色的帐篷标明尚未建房。
     if (tile.ownerId) {
       this.add('soft', '#d99d63', x, .035, z, .66, .07, .45);
-      this.add('roof', accent, x, .235, z, .68, .4, .53);
-      this.add('roof', cream, x, .21, z + .11, .33, .35, .36);
-      this.add('roof', wood, x, .183, z + .128, .24, .29, .35);
-      this.add('box', '#ffe5a4', x, .055, z + .29, .24, .055, .16);
+      this.add('tent', accent, x, .223, z, .59, .31, .423);
+      this.add('tent', cream, x, .196, z + .214, .415, .26, .047);
+      this.add('tent', '#573438', x, .171, z + .24, .25, .208, .016);
+      this.add('brick', accent, x, .347, z, .44, .073, .158, 0, Math.PI / 2);
+      for (const direction of [-1, 1]) this.add('stud', gold, x + direction * .269, .084, z + .204, .081, .046);
+      this.add('brick', '#ffe5a4', x, .043, z + .297, .223, .081, .124);
     } else if (tile.id % 5 === 0) {
       this.add('drum', wood, dx, .202, z - .08, .029, .4);
-      this.add('cone', accent, dx, .46, z - .08, .47, .16);
-      this.add('round', cream, dx, .551, z - .08, .055);
+      this.add('plate', accent, dx, .426, z - .08, .396, .072, .396);
+      this.add('peg', cream, dx, .495, z - .08, .188, .081);
       this.add('soft', cream, dx, .066, z - .08, .25, .06, .39);
       for (const i of [-1, 0, 1]) this.add('box', '#f96850', dx, .098, z - .08 + i * .116, .244, .008, .05);
     } else {
@@ -178,7 +203,7 @@ export class Models {
       }
     }
     this.flowers(x - side * .25, .006, z + .115, tile.id % 2 ? '#fe5351' : gold);
-    for (let i = 0; i < 2; i++) this.add('drum', '#fff0cb', x + side * (.16 + .128 * i), .009, z + .26 - .055 * i, .088 + .03 * i, .018);
+    for (let i = 0; i < 2; i++) this.add('soft', '#fff0cb', x + side * (.126 + .126 * i), .012, z + .21, .115, .024, .111);
   }
 
   /** 输入房屋中心、地面、层数及屋顶颜色，添加分层檐口、门窗与烟囱，无返回值。 */
@@ -186,8 +211,12 @@ export class Models {
     const top = y + storey * level;
     for (let i = 0; i < level; i++) {
       const base = y + i * storey;
-      this.add('soft', cream, x, base + storey / 2, z, .52, storey, .44);
-      this.add('box', wood, x, base + .015, z, .54, .03, .46);
+      // 错缝墙体按楼层分组，升楼时每块墙砖、窗框和屋顶沿用同一座房子的坐标。
+      const joint = i % 2 ? .327 : .193;
+      this.add('soft', cream, x - .26 + joint / 2, base + .083, z, joint, .129, .44);
+      this.add('soft', '#ffe6b5', x + joint / 2, base + .083, z, .52 - joint, .129, .44);
+      this.add('soft', cream, x, base + .201, z, .52, .109, .44);
+      this.add('soft', wood, x, base + .013, z, .54, .026, .46);
       for (const side of [-1, 1]) {
         this.add('box', ink, x + .162 * side, base + .14, z + .221, .11, .13, .018);
         this.add('box', glass, x + .162 * side, base + .143, z + .23, .08, .085, .014);
@@ -199,10 +228,11 @@ export class Models {
     }
     this.add('soft', roof, x, y + .11, z + .22, .13, .22, .04);
     this.add('round', gold, x + .036, y + .11, z + .24, .026);
-    this.add('roof', roof, x, top + .127, z, .65, .28, .57);
-    this.add('box', roof, x, top, z, .65, .046, .57);
-    this.add('box', wood, x + .16, top + .16, z - .08, .08, .24, .09);
-    this.add('box', '#e79962', x + .16, top + .296, z - .08, .105, .046, .114);
+    this.add('soft', roof, x, top + .038, z, .665, .082, .577);
+    this.add('soft', roof, x, top + .123, z, .478, .091, .571);
+    this.add('soft', roof, x, top + .215, z, .245, .097, .561);
+    for (let i = -1; i <= 1; i++) this.add('stud', roof, x, top + .286, z + i * .182, .115, .049, .115);
+    this.add('peg', '#be6038', x + .189, top + .24, z - .127, .105, .16, .114);
   }
 
   /** 输入地块、坐标、箱盖模型、活动及业主颜色，分别记录固定设施和可开合附件。 */
@@ -220,25 +250,28 @@ export class Models {
         for (let i = 0; i < level; i++) {
           const dx = x + (i - (level - 1) / 2) * .24;
           this.add('soft', '#378c7d', dx, .11, z, .225, .22, .57);
-          this.add('round', glass, dx, .22, z, .23, .39, .58);
-          for (const band of [-.175, 0, .175]) this.add('hoop', cream, dx, .229, z + band, .257, .424, .19);
-          this.add('box', '#d7f8e9', dx, .414, z, .032, .021, .34);
+          this.add('soft', glass, dx, .278, z, .226, .147, .568);
+          for (const side of [-1, 1]) this.add('brick', '#91fafa', dx, .377, z + side * .138, .276, .066, .14, 0, Math.PI / 2);
+          for (const band of [-.18, 0, .18]) this.add('soft', cream, dx, .232, z + band, .234, .261, .029);
           this.add('soft', '#255a5c', dx, .146, z + .288, .127, .231, .021);
           this.add('box', '#91fafa', dx, .174, z + .304, .084, .115, .018);
           this.flowers(dx, .032, z + .346, i % 2 ? '#ff5845' : '#ffcd22');
         }
       } else if (tile.buildingSeries === 'windmill') {
         const h = millHeight(level);
-        this.add('taper', cream, x, h / 2, z, .43, h);
+        for (let i = 0; i <= level; i++) {
+          const w = .407 - i * .037, step = h / (level + 1);
+          this.add('soft', cream, x, (i + .5) * step, z, w, step, w);
+        }
         this.add('box', wood, x, .121, z + .184, .11, .24, .04);
-        this.add('drum', roof, x, .029, z, .453, .058);
+        this.add('soft', roof, x, .029, z, .452, .058, .452);
         for (let i = 1; i <= level; i++) {
           const y = .161 + (i - 1) * .165;
           for (const side of [-1, 1]) this.add('soft', ink, x + side * (.214 - y * .078 / h), y, z, .042, .108, .073);
         }
-        this.add('drum', wood, x, h, z, .412, .049);
-        this.add('cone', roof, x, h + .1, z, .51, .27);
-        this.add('round', gold, x, h + .229, z, .074);
+        this.add('soft', wood, x, h, z, .412, .049, .412);
+        this.add('plate', roof, x, h + .074, z, .364, .105, .364);
+        this.add('peg', roof, x, h + .178, z, .185, .107, .185);
         this.add('drum', wood, x, h, z + .204, .073, .226, .073, Math.PI / 2);
         this.flowers(x + .239, 0, z + .203, '#ec4341');
       } else if (tile.buildingSeries === 'orchard') {
@@ -252,7 +285,7 @@ export class Models {
             const a = .31 + j * 1.257;
             const fx = dx + Math.sin(a) * h * .355, fz = dz + Math.cos(a) * h * .364;
             const fy = .022 + h * (j % 2 ? .756 : .612);
-            this.add('round', j % 2 ? gold : '#fc4029', fx, fy, fz, .107);
+            this.add('peg', j % 2 ? gold : '#fc4029', fx, fy, fz, .105, .092);
             this.add('leaf', '#92d452', fx + .018, fy + .051, fz, .074, .04, .049, 0, 0, .53);
           }
         }
@@ -261,17 +294,17 @@ export class Models {
         this.add('soft', '#c1723e', x + .206, .071, z + .357, .258, .135, .142);
         this.add('box', '#ffcd72', x + .206, .104, z + .357, .27, .03, .152);
         for (let i = -1; i <= 1; i++) this.add('round', i === 0 ? gold : '#ed372d', x + .206 + i * .076, .156, z + .357, .083);
-      } else this.cottage(x, 0, z - .05, level, roof);
+      } else this.cottage(x, 0, z, level, roof);
       if (tile.mortgaged) {
         for (let i = -2; i <= 2; i++) this.add('box', ink, x + i * .14, .06, z + .35, .07, .06, .15, 0, -.52);
       }
     } else if (tile.type === 'jail') {
-      this.add('soft', '#859bb1', x, .23, z, .62, .46, .54);
+      for (let i = 0; i < 3; i++) this.add('soft', i === 1 ? '#728ba9' : '#859bb1', x, .077 + i * .152, z, .62, .154, .54);
       this.add('box', ink, x, .19, z + .273, .36, .38, .02);
       for (let i = -1; i <= 1; i++) this.add('box', cream, x + i * .1, .19, z + .29, .024, .38, .02);
       this.add('soft', ink, x, .46, z, .72, .074, .64);
       for (const side of [-1, 1]) {
-        for (let i = -1; i <= 1; i++) this.add('box', '#a6bfd2', x + side * .285, .531, z + i * .22, .13, .114, .14);
+        for (let i = -1; i <= 1; i++) this.add('peg', '#a6bfd2', x + side * .285, .549, z + i * .22, .13, .114, .14);
         this.add('box', '#425975', x + side * .31, .205, z, .03, .23, .16);
       }
       this.add('drum', '#e75648', x, .562, z, .13, .13);
@@ -280,7 +313,7 @@ export class Models {
       this.place(dieModel(true), x, .254, z, 0, .508, Math.PI);
     } else if (tile.type === 'fortune') {
       this.add('soft', '#d54c35', x, .16, z, .57, .28, .42);
-      lid.add('soft', wood, x, .33, z - .14, .58, .18, .31, -.56);
+      lid.add('brick', wood, x, .33, z - .14, .58, .18, .31, -.56);
       for (const side of [-1, 1]) lid.add('box', gold, x + side * .192, .33, z - .14, .054, .19, .324, -.56);
       for (const side of [-1, 1]) this.add('box', gold, x + side * .192, .17, z, .053, .31, .435);
       this.add('soft', gold, x, .278, z, .598, .057, .472);
@@ -295,7 +328,7 @@ export class Models {
       this.add('soft', '#f06447', x, .195, z, .55, .39, .49);
       this.add('box', cream, x, .194, z, .105, .385, .501);
       this.add('box', cream, x, .194, z, .56, .385, .091);
-      lid.add('soft', '#ffbf25', x, .413, z, .62, .133, .54);
+      lid.add('plate', '#ffbf25', x, .413, z, .62, .133, .54);
       lid.add('box', cream, x, .413, z, .105, .145, .56);
       lid.add('box', cream, x, .413, z, .63, .145, .091);
       for (const side of [-1, 1]) lid.add('hoop', '#ed3155', x + side * .106, .549, z, .247, .159, .24, 0, 0, side * .52);
@@ -315,7 +348,11 @@ export class Models {
       this.add('hoop', '#dcacff', x, .36, z + .258, .284, .443, .237, 0, 0, -.478);
     }
     if (tile.zeroCasterId) {
-      for (let i = -1; i <= 1; i++) this.add('cone', '#80eeff', x + .25 + i * .114, .216, z - .27, .197, i ? .426 : .688, .197, 0, 0, -.26 * i);
+      for (let i = -1; i <= 1; i++) {
+        const h = i ? .122 : .191;
+        for (let j = 0; j < 3; j++) this.add(j === 2 ? 'peg' : 'soft', j === 1 ? '#80eeff' : '#c2fbff',
+          x + .25 + i * (.112 + .022 * j), h * (j + .5), z - .27, .138 - j * .019, h);
+      }
     }
     if (tile.demolitionShield) {
       this.add('soft', '#2679b9', x - .29, .298, z + .286, .273, .278, .071);
@@ -324,42 +361,74 @@ export class Models {
     }
     if (tile.treasure) {
       this.add('soft', wood, x + .257, .092, z + .27, .256, .184, .16);
-      this.add('soft', gold, x + .257, .155, z + .27, .266, .035, .177);
+      this.add('brick', gold, x + .257, .172, z + .27, .266, .044, .15);
       this.add('soft', gold, x + .257, .1, z + .27, .042, .195, .177);
     }
     if (tile.concertStacks) {
       this.add('drum', '#862990', x + .33, .316, z - .195, .039, .56);
       this.add('soft', '#eb499f', x + .261, .563, z - .195, .18, .079, .061, 0, 0, .292);
-      this.add('round', '#fa65b8', x + .267, .175, z - .195, .15, .107, .109);
+      this.add('peg', '#fa65b8', x + .267, .175, z - .195, .143, .107, .143);
     }
     if (tile.corruptionTurns) this.add('hoop', '#ff4a67', x, .07, z, .912, .912, .43, Math.PI / 2);
     if (tile.meteorCharges) {
-      this.add('leaf', '#804856', x + .246, .419, z + .233, .234);
-      this.add('cone', '#ff6429', x + .308, .55, z + .231, .244, .402, .24, 0, 0, -.423);
-      this.add('leaf', gold, x + .26, .492, z + .299, .122, .221, .117, 0, 0, -.319);
+      this.add('peg', '#804856', x + .246, .419, z + .233, .213, .186, .213, 0, 0, -.38);
+      this.add('peg', '#ff6429', x + .306, .561, z + .231, .168, .15, .168, 0, 0, -.38);
+      this.add('peg', gold, x + .352, .681, z + .231, .104, .11, .104, 0, 0, -.38);
     }
   }
 
-  /** 输入地块、位置和业主色，添加底座、产权边框与路障，无返回值。 */
+  /** 输入地块、位置和业主色，拼装承重砖、产权色框和带凸点的地板，无返回值。 */
   slab(tile: Tile, x: number, z: number, owner?: string): void {
-    this.add('soft', '#805745', x, -.399, z, .915, .335, .915);
-    this.add('soft', '#d7985b', x, -.24, z, .967, .196, .967);
-    this.add('soft', owner || cream, x, -.095, z, .98, .17, .98);
+    for (const side of [-1, 1]) {
+      this.add('soft', side === 1 ? '#a9582e' : '#bd693a', x + side * .233, -.442, z, .466, .218, .929);
+      this.add('soft', side === 1 ? '#ea9936' : '#ffc357', x, -.262, z + side * .239, .958, .148, .478);
+    }
+    this.add('soft', owner || cream, x, -.104, z, .978, .17, .978);
     const color = tile.mortgaged ? '#b7bbc2' : tile.type === 'property' ? grass[tile.district % 4] : '#ffe19a';
-    this.add('soft', color, x, -.035, z, owner ? .81 : .91, .07, owner ? .81 : .91);
+    this.add('soft', color, x, -.025, z, owner ? .813 : .92, .05, owner ? .813 : .92);
+    // 留出中心支撑面给建筑和棋托。边缘的凸点随地基一起下沉，不参与房屋腾挪。
+    for (const side of [-1, 1]) for (let j = 0; j < 4; j++) {
+      const offset = (j - 1.5) * .217;
+      this.add('stud', color, x + offset, .017, z + side * .326, .127, .037, .127);
+      if (j === 1 || j === 2) this.add('stud', color, x + side * .326, .017, z + offset, .127, .037, .127);
+    }
     if (tile.barrier) {
       // 立在前沿，留出棋托和建筑的占地。
       for (const side of [-1, 1]) this.add('box', ink, x + side * .23, .116, z + .455, .04, .26, .04);
-      this.add('soft', gold, x, .19, z + .455, .66, .13, .05);
-      for (const i of [-1, 0, 1]) this.add('box', ink, x + i * .18, .19, z + .455, .08, .13, .055, 0, 0, -.38);
+      for (const side of [-1, 1]) this.add('brick', gold, x + side * .165, .19, z + .455, .33, .13, .126);
+      for (const i of [-1, 0, 1]) this.add('box', ink, x + i * .18, .19, z + .455, .08, .13, .134, 0, 0, -.38);
     }
+  }
+
+  /** 输入屋顶尺寸、峰高和颜色，为四面坡拼出斜砖。正面保留平滑接触区供骰子反弹，无返回值。 */
+  slope({ width, height, peak, color }: typeof clockRoof): void {
+    const span = width * .71 / Math.SQRT2, pitch = Math.atan2(height, span);
+    const dark = '#' + new Color(color).multiplyScalar(.47).getHexString();
+    const face = new Models();
+    this.add('roof', color, 0, peak - height / 2, 0, width, height, width);
+    this.add('soft', dark, 0, peak - height - .018, 0, width + .033, .061, width + .033);
+    for (let row = 1; row <= 4; row++) {
+      const z = span * row / 4, y = peak - height * row / 4;
+      face.add('box', dark, 0, y, z, 2 * z, .009, .018, pitch);
+      face.add('soft', color, 0, y + .016, z - .008, 2 * z - .019, .017, .022, pitch);
+      for (let j = 2 - row; j < row - 1; j += 2) {
+        face.add('box', dark, span * j / 4, y + height / 8, z - span / 8,
+          .013, .006, Math.hypot(height, span) / 4, pitch);
+      }
+    }
+    this.place(face, 0, 0, 0, 0);
+    for (const side of [-1, 0, 1]) {
+      const z = span * .812, y = peak - .812 * height;
+      face.add('stud', color, side * span * .45, y + .012, z + .015, span * .246, .044, span * .246, pitch);
+    }
+    for (let i = 1; i < 4; i++) this.place(face, 0, 0, 0, i * Math.PI / 2);
   }
 
   /** 输入泊位与帆色，用同一批几何体拼出甲板、两舷和帆装，无返回值。 */
   boat(x: number, z: number, color: string): void {
     for (const side of [-1,1]) {
-      this.add('round', '#c2f6e9', x + .11, -.507, z + side * .244, 1.061, .028, .077, 0, -side * .195);
-      this.add('round', '#edffed', x + .762, -.507, z + side * .367, .278, .029, .054, 0, -side * .195);
+      this.add('soft', '#c2f6e9', x + .11, -.507, z + side * .244, 1.061, .028, .077, 0, -side * .195);
+      this.add('brick', '#edffed', x + .762, -.507, z + side * .367, .232, .046, .094, 0, -side * .195);
       this.add('soft', cream, x, -.305, z + side * .218, .92, .057, .044);
       for (const offset of [-.318, -.146, .026]) {
         this.add('drum', gold, x + offset, -.39, z + side * .246, .076, .021, .076, Math.PI / 2);
@@ -369,14 +438,18 @@ export class Models {
       this.add('box', cream, x + .27, -.333, z + side * .27, .046, .159, .008);
       this.add('drum', ink, x + .27, -.333, z + side * .274, .081, .013, .081, Math.PI / 2);
     }
-    this.add('round', wood, x, -.44, z, 1.12, .33, .51);
+    this.add('cap', wood, x, -.446, z, 1.073, .259, .474);
     this.add('soft', cream, x, -.34, z, .94, .09, .46);
     this.add('soft', color, x, -.407, z, 1.03, .092, .49);
     for (let i = -2; i <= 2; i++) this.add('box', i % 2 ? '#d5854a' : '#edaa60', x, -.279, z + i * .074, .862, .035, .071);
     this.add('drum', wood, x, .11, z, .04, .99);
-    this.add('round', gold, x, .655, z, .075);
-    this.add('cone', cream, x - .13, .11, z, .47, .81, .13, 0, 0, -.24);
-    this.add('cone', color, x + .17, .055, z, .4, .66, .13, 0, 0, .31);
+    this.add('stud', gold, x, .618, z, .098, .069, .098);
+    for (let i = 0; i < 5; i++) {
+      const w = .421 - i * .072;
+      this.add('soft', cream, x - w / 2, -.164 + .149 * i, z, w, .149, .102);
+      if (i < 4) this.add('soft', color, x + w / 2, -.164 + .149 * i, z, w, .149, .122);
+    }
+    for (const side of [-1,1]) this.add('brick', wood, x + .287 * side, -.237, z, .241, .068, .125);
     this.add('box', color, x + .12, .56, z, .24, .118, .029);
     this.add('box', cream, x + .083, .56, z, .037, .12, .032);
   }
@@ -390,6 +463,7 @@ function fairground(kind?: ActivityKind): Models {
     // 合拢的拱盖配蓝宝石锁扣，与财富格打开的红箱子区分。
     fair.add('soft', '#175575', 0, .18, 0, .609, .318, .434);
     fair.add('drum', '#148c98', 0, .327, 0, .441, .613, .441, 0, 0, Math.PI / 2);
+    fair.add('brick', teal, 0, .539, 0, .373, .053, .18);
     for (const side of [-1, 1]) {
       fair.add('box', gold, side * .226, .16, 0, .055, .314, .454);
       fair.add('drum', gold, side * .226, .323, 0, .469, .061, .469, 0, 0, Math.PI / 2);
@@ -403,7 +477,7 @@ function fairground(kind?: ActivityKind): Models {
     fair.place(market('#d95335'), 0, .009, -.055);
     for (const side of [-1,1]) {
       fair.add('drum', ink, side * .307, .482, .166, .044, .232);
-      fair.add('round', red, side * .307, .408, .166, .119, .158, .131);
+      fair.add('cap', red, side * .307, .408, .166, .119, .158, .131);
       fair.add('drum', gold, side * .307, .335, .166, .081, .035);
     }
   } else if (kind === 'bridge') {
@@ -413,7 +487,7 @@ function fairground(kind?: ActivityKind): Models {
       fair.add('soft', '#90f3ff', i * .145, h, 0, .137, .049, .442);
       for (const side of [-1,1]) {
         fair.add('drum', wood, i * .145, h, .227 * side, .044, .428);
-        fair.add('round', gold, i * .145, h + .225, .227 * side, .073);
+        fair.add('peg', gold, i * .145, h + .225, .227 * side, .078, .052);
         if (i < 2) fair.add('box', red, i * .145 + .072, h + (i < 0 ? .213 : .136), .227 * side, .17, .041, .041, 0, 0, i < 0 ? .487 : -.487);
       }
     }
@@ -421,7 +495,7 @@ function fairground(kind?: ActivityKind): Models {
     fair.add('soft', '#b82642', 0, .319, 0, .454, .628, .147, -.213);
     fair.add('soft', '#fa4642', 0, .31, .047, .46, .585, .13, -.213);
     fair.add('soft', '#ffd864', 0, .456, .082, .311, .311, .049, -.213, 0, Math.PI / 4);
-    fair.add('round', red, 0, .359, .154, .184, .184, .077);
+    fair.add('stud', red, 0, .359, .154, .184, .059, .184, Math.PI / 2 - .213);
     fair.add('leaf', gold, 0, .359, .192, .113, .113, .059);
     for (let i = 0; i < 4; i++) {
       fair.add('drum', i % 2 ? gold : '#ffdd51', .26, .034 + i * .052, .152, .226, .053);
@@ -433,7 +507,7 @@ function fairground(kind?: ActivityKind): Models {
     for (let i = 0; i < 8; i++) {
       const a = i * Math.PI / 4;
       fair.add('sector', i % 2 ? red : ink, 0, .296, 0, .658, .165, .658, 0, a);
-      fair.add('round', cream, Math.sin(a + .393) * .371, .22, Math.cos(a + .393) * .371, .061);
+      fair.add('stud', cream, Math.sin(a + .393) * .371, .245, Math.cos(a + .393) * .371, .067, .034);
     }
     fair.add('hoop', gold, 0, .229, 0, .78, .78, .535, Math.PI / 2);
     fair.add('drum', gold, 0, .387, 0, .097, .277);
@@ -441,11 +515,12 @@ function fairground(kind?: ActivityKind): Models {
     fair.add('round', cream, .15, .294, .208, .1);
   } else if (kind === 'rps') {
     // 剪刀手、纸张和石头并排立在蓝色的擂台上。
-    fair.add('drum', '#3e6bce', 0, .082, 0, .726, .164);
-    fair.add('drum', '#fff1c6', 0, .169, 0, .69, .026);
+    fair.add('soft', '#3e6bce', 0, .082, 0, .69, .164);
+    fair.add('soft', '#fff1c6', 0, .169, 0, .65, .026);
+    for (const x of [-.26, .26]) for (const z of [-.26, .26]) fair.add('stud', '#fff1c6', x, .196, z, .096, .032);
     fair.add('soft', '#ffac36', 0, .359, -.088, .309, .307, .218);
-    for (const side of [-1,1]) fair.add('round', gold, side * .082, .567, -.077, .149, .34, .157, 0, 0, -.296 * side);
-    fair.add('round', '#ffe36b', -.061, .382, .027, .212, .118, .117, 0, 0, -.424);
+    for (const side of [-1,1]) fair.add('cap', gold, side * .092, .567, -.077, .139, .34, .151, 0, 0, -.296 * side);
+    fair.add('cap', '#ffe36b', -.061, .382, .027, .212, .118, .117, 0, 0, -.424);
     fair.add('leaf', '#607394', -.206, .261, .131, .264, .242, .192);
     fair.add('soft', '#ffffff', .159, .285, .135, .186, .222, .052, -.115, 0, -.278);
   } else if (kind === 'blindbox') {
@@ -453,9 +528,8 @@ function fairground(kind?: ActivityKind): Models {
     fair.add('soft', ink, 0, .124, .213, .27, .121, .065);
     fair.add('soft', '#92e8ed', 0, .474, 0, .5, .323, .418);
     for (let i = 0; i < 5; i++) fair.add('round', [gold, red, violet, teal, cream][i], (i % 3 - 1) * .134 + (i > 2 ? .062 : 0), i > 2 ? .537 : .418, .186, .147);
-    fair.add('soft', '#e9407e', 0, .663, 0, .546, .093, .491);
-    fair.add('round', gold, 0, .257, .247, .118);
-    fair.add('round', cream, 0, .715, 0, .111);
+    fair.add('plate', '#e9407e', 0, .663, 0, .526, .093, .507);
+    fair.add('stud', gold, 0, .257, .247, .118, .051, .118, Math.PI / 2);
   } else {
     const carousel = kind === 'horse', tint = carousel ? red : violet;
     fair.add('drum', tint, 0, .034, 0, .704, .068);
@@ -465,11 +539,11 @@ function fairground(kind?: ActivityKind): Models {
         const pony = new Models();
         const coat = j ? '#fcab5d' : cream;
         pony.add('drum', gold, 0, .285, .219, .026, .487);
-        pony.add('round', coat, 0, .218, .219, .288, .137, .127);
-        pony.add('round', coat, .107, .315, .219, .163, .116, .113, 0, 0, -.471);
-        pony.add('round', ink, .121, .332, .268, .025);
-        pony.add('round', teal, .003, .281, .219, .117, .046, .148);
-        for (const side of [-1,1]) pony.add('drum', coat, side * .081, .154, .217, .052, .13, .052, 0, 0, -.388 * side);
+        pony.add('cap', coat, 0, .218, .219, .288, .137, .127);
+        pony.add('cap', coat, .107, .315, .219, .163, .116, .113, 0, 0, -.34);
+        pony.add('round', ink, .121, .332, .274, .025);
+        pony.add('soft', teal, .003, .281, .219, .117, .046, .148);
+        for (const side of [-1,1]) pony.add('soft', coat, side * .081, .154, .217, .052, .13, .052, 0, 0, -.388 * side);
         fair.place(pony, 0, 0, 0, j * Math.PI * 2 / 3);
       }
     } else {
@@ -479,11 +553,12 @@ function fairground(kind?: ActivityKind): Models {
     for (let i = 0; i < 8; i++) {
       const angle = Math.PI * i / 4;
       fair.add('sector', i % 2 ? cream : tint, 0, .567, 0, .78, .275, .78, 0, angle - Math.PI / 8);
-      fair.add('round', i % 2 ? cream : tint, Math.sin(angle) * .295, .43, Math.cos(angle) * .295, .284, .093, .205, 0, angle);
+      fair.add('soft', i % 2 ? cream : tint, Math.sin(angle) * .324, .43, Math.cos(angle) * .324, .259, .093, .13, 0, angle);
+      fair.add('stud', i % 2 ? cream : tint, Math.sin(angle) * .237, .561, Math.cos(angle) * .237, .112, .046, .112, 0, angle - Math.PI / 2, -.64);
     }
     fair.add('drum', wood, 0, .771, 0, .029, .22);
     fair.add('box', tint, .09, .814, 0, .18, .108, .04);
-    fair.add('round', gold, 0, .69, 0, .091);
+    fair.add('peg', gold, 0, .69, 0, .107, .077);
   }
   return fair;
 }
@@ -494,12 +569,15 @@ function pier(radius: number, shore: number): Models {
   const start = radius * .85, length = shore - start;
   const boards = Math.ceil(length / .16);
   for (let i = 0; i < boards; i++) {
-    model.add('soft', i % 2 ? '#c88151' : '#edab71', 0, -.014, start + (i + .5) * length / boards, .65, .091, length / boards * .975);
+    const z = start + (i + .5) * length / boards;
+    const color = i % 2 ? '#c88151' : '#edab71';
+    model.add('soft', color, 0, -.014, z, .65, .091, length / boards * .988);
+    for (const side of [-1, 1]) model.add('stud', color, side * .209, .047, z, .092, .034, .092);
   }
   for (const side of [-1, 1]) {
     for (const pos of [start, start + length / 2, shore]) {
-      model.add('drum', wood, side * .31, -.151, pos, .088, .756);
-      model.add('drum', cream, side * .31, .21, pos, .099, .052);
+      model.add('soft', wood, side * .31, -.151, pos, .091, .756, .091);
+      model.add('peg', cream, side * .31, .21, pos, .104, .067, .104);
     }
     model.add('box', '#c27548', side * .31, .144, start + length / 2, .044, .053, length);
     model.add('box', '#eab876', side * .305, .071, start + length / 2, .035, .022, length);
@@ -534,25 +612,18 @@ export function station(): Models {
     for (let i = 0; i < 3; i++) town.add('box', '#ffdd9f', side * (.35 + .12 * i), .477, .295, .048, .055, .215, .22);
     town.flowers(side * .524, .155, .373, '#ff4f4c');
   }
-  town.add('soft', '#ffca70', 0, .929, 0, .6, 1.58, .62);
+  for (let i = 0; i < 8; i++) town.add('soft', i % 2 ? '#ffc05b' : '#ffce75', 0, .243 + .196 * i, 0, .6, .196, .62);
   for (const h of [.25, .955, 1.71]) town.add('box', cream, 0, h, 0, .699, .09, .699);
   for (const x of [-.275,.275]) for (const z of [-.275,.275]) town.add('box', '#ffedc3', x, .925, z, .071, 1.502, .071);
   town.add('box', '#b3382c', 0, 1.77, 0, .821, .073, .821);
-  const { width, height, peak } = clockRoof;
-  town.add('roof', clockRoof.color, 0, peak - height / 2, 0, width, height, width);
-  town.add('round', gold, 0, 2.486, 0, .149);
+  town.slope(clockRoof);
+  town.add('peg', gold, 0, 2.474, 0, .131, .117);
   town.add('drum', wood, 0, 2.676, 0, .024, .369);
   town.add('soft', '#d93936', .156, 2.759, 0, .313, .163, .048);
   town.add('box', cream, .143, 2.761, .023, .095, .087, .019, 0, 0, .785);
-  const eave = width * .71 / Math.SQRT2;
   for (let i = 0; i < 4; i++) {
     const face = new Models();
-    // 瓦缝贴合四个坡面，近景中能沿屋顶看清骰子的接触位置。
-    for (let row = 1; row <= 4; row++) {
-      const z = eave * row / 4, y = peak - height * row / 4;
-      face.add('box', '#bc322a', 0, y, z, 2 * z, .023, .016, -Math.atan2(eave, height));
-      face.add('box', '#ff7952', 0, y + .017, z - .01, 2 * z - .02, .016, .015, -Math.atan2(eave, height));
-    }
+    for (const side of [-1, 1]) face.add('stud', '#ffce75', side * .235, 1.618, .323, .108, .042, .108, Math.PI / 2);
     face.add('soft', wood, 0, .487, .321, .245, .419, .042);
     face.add('round', glass, 0, .738, .312, .189, .188, .038);
     face.add('round', gold, .069, .452, .348, .04);
@@ -579,7 +650,8 @@ export function market(color: string): Models {
   for (let i = 0; i < 7; i++) {
     const x = (i - 3) * .111;
     stall.add('soft', i % 2 ? cream : color, x, .616, 0, .113, .103, .539, .295);
-    stall.add('round', i % 2 ? cream : color, x, .512, .231, .115, .159, .092);
+    stall.add('soft', i % 2 ? cream : color, x, .536, .231, .111, .134, .092);
+    stall.add('stud', i % 2 ? cream : color, x, .665, .062, .078, .037, .078, .295);
     if (i !== 3) stall.add('round', i < 3 ? '#ef473d' : gold, x * .79, .313, .08, .093);
   }
   return stall;
@@ -603,10 +675,10 @@ export function sails(): Models {
   for (let i = 0; i < 4; i++) {
     const angle = Math.PI / 2 * i, x = Math.cos(angle), y = Math.sin(angle);
     blades.add('box', wood, x * .198, y * .198, 0, .396, .033, .029, 0, 0, angle);
-    blades.add('soft', cream, x * .243 - y * .057, y * .243 + x * .057, 0, .281, .102, .024, 0, 0, angle);
+    blades.add('brick', cream, x * .243 - y * .057, y * .243 + x * .057, 0, .281, .049, .102, Math.PI / 2, angle);
     blades.add('box', '#f65b40', x * .344 - y * .057, y * .344 + x * .057, 0, .049, .103, .028, 0, 0, angle);
   }
-  blades.add('round', gold, 0, 0, .022, .145);
+  blades.add('stud', gold, 0, 0, .035, .15, .06, .15, Math.PI / 2);
   return blades;
 }
 
@@ -628,34 +700,66 @@ function gardenPath(town: Models, r: number, angle: number, lot: ReturnType<type
   return stones;
 }
 
-/** 输入棋盘宽深，返回海港、草坡与沿岸的固定布景。 */
-export function harbor(width: number, depth: number): Models {
+/** 输入海岛、半径与需让出的位置，拼装岛岸。传入花位列表时记录蝴蝶能停靠的花心，无返回值。 */
+export function islandBase(town: Models, radius: number, occupied: (x: number, z: number) => boolean, flowers?: { x: number; z: number }[]): void {
+  const n = Math.round(5.6 + radius * 2), unit = radius / n;
+  const greens = ['#83cc40', '#8bd33f', '#93d74b', '#86ce3c'];
+  for (let row = -n; row < n; row++) {
+    const z = (row + .5) * unit, edge = Math.round(Math.sqrt(n * n - (row + .5) ** 2));
+    // 草地下面看不到的两层用一条实心芯板承托，保留岸边露出的每块彩砖。
+    town.add('box', '#966332', 0, -.347, z, (2 * edge - .2) * unit, .33, .96 * unit);
+    // 同一排相邻砖的长短不同，浅色沙岸在水面上多露出半粒。
+    for (let col = -edge; col < edge;) {
+      const key = (row + n) * 13 + (col + n) * 7;
+      const count = Math.min(edge - col, 2 + key % 3), width = count * unit;
+      const x = (col + count / 2) * unit;
+      const l = col === -edge ? unit * .28 : 0, r = col + count === edge ? unit * .28 : 0;
+      const coast = Math.abs(z) > radius - unit ? Math.sign(z) * unit * .23 : 0;
+      if (Math.hypot(Math.abs(x) + width / 2, Math.abs(z) + unit / 2) >= radius - unit) {
+        town.add('soft', key % 3 ? '#c47136' : '#b46134', x, -.439, z, width, .221, unit);
+        town.add('soft', key % 2 ? '#ffcc62' : '#ffdc87', x + (r - l) / 2, -.254, z + coast / 2,
+          width + l + r, .156, unit + Math.abs(coast));
+      }
+      const color = greens[key % greens.length];
+      town.add('soft', color, x, grassY - .065, z, width, .13, unit);
+      // 花叶印在单块光面砖内，略低于骰子的贴地阴影，岛心仍是一整片可滚动的草地。
+      const stamp = key % 17, distance = Math.hypot(x, z) / radius;
+      if (stamp < 5 && distance > .105 && distance < .475) {
+        const flower = stamp < 2, stem = flower ? x + unit * .34 : x;
+        for (const side of [-1, 1]) town.add('box', side < 0 ? '#62b538' : '#71bd35',
+          stem + side * unit * .139, grassY, z, unit * .148, .002, unit * .394, 0, -.56 * side);
+        if (flower) {
+          const dx = x - unit * .228, petal = stamp ? '#fff6c1' : '#ffdb49';
+          flowers?.push({ x: dx, z });
+          for (let j = 0; j < 2; j++) town.add('box', petal, dx, grassY, z, unit * .65, .003,
+            unit * .24, 0, j * Math.PI / 2 + .31);
+          town.add('box', '#ffa632', dx, grassY, z, unit * .233, .004, unit * .233, 0, .31);
+        }
+      }
+      for (let i = 0; i < count; i++) {
+        const dx = (col + i + .5) * unit;
+        if (occupied(dx, z)) continue;
+        town.add('stud', color, dx, grassY + .087 * unit, z, unit * .59, unit * .18, unit * .59);
+      }
+      col += count;
+    }
+  }
+}
+
+/** 输入棋盘宽深及可选的花位列表，返回海港、拼装岛岸与地标周围的固定布景。 */
+export function harbor(width: number, depth: number, flowers?: { x: number; z: number }[]): Models {
   const town = new Models();
   const r = Math.min(width, depth) / 2 - 1.63;
   const site = wheelSite(r);
-  town.add('drum', '#de9c58', 0, -.347, 0, r * 2.021, .377);
-  town.add('drum', '#ffdb93', 0, -.217, 0, r * 2.053, .17);
-  town.add('drum', '#8aca55', 0, grassY - .07, 0, r * 1.938, .14);
   const sites = roofSites(r);
   const stones = sites.flatMap((lot, i) => gardenPath(town, r, i * Math.PI / 2, lot));
   /** 输入植株中心和冠幅余量，返回是否会遮住人行踏石。 */
   const onPath = (x: number, z: number, margin: number) =>
     stones.some(stone => Math.hypot(x - stone.x, z - stone.z) < Math.min(.23, .085 * r) + margin);
-  // 贴地的深浅草色和成簇草叶打散大块纯色。草叶紧贴地表，滚动区没有高起的围边或平台。
-  for (let i = 0; i < 52; i++) {
-    const a = i * 2.4 + .17 * Math.sin(i * 8), d = Math.sqrt((i + .32) / 52) * (.78 + .082 * Math.cos(i)) * r;
-    const x = Math.cos(a) * d, z = Math.sin(a) * d;
-    town.add('round', ['#94d45c', '#80c351', '#9ad560'][i % 3], x, grassY - .005, z,
-      (.11 + i % 5 * .038) * r, .013, (.07 + i % 3 * .026) * r, 0, a);
-    if (i % 4 === 0 || onPath(x, z, .052)) continue;
-    const size = Math.min(.097, r * .024) * (.8 + .21 * Math.sin(i));
-    for (let j = 0; j < 2 + i % 3; j++) {
-      const side = a + j * 2.4;
-      town.add('leaf', j % 2 ? '#60a344' : '#c2e657', x + Math.cos(side) * size, grassY + .004,
-        z + Math.sin(side) * size, size * .66, size * .71, size * 1.65, .53, 1.57 - side);
-    }
-    if (i % 3 === 1) town.add('round', i % 2 ? '#ffffe2' : '#ffdd5b', x, grassY + size * .43, z, size * 1.2, size * .64, size * 1.2);
-  }
+  // 投掷区使用平滑封板，和草地共面。骰子翻滚、阴影和落地点仍共用 grassY。
+  islandBase(town, r, (x, z) => Math.hypot(x, z) < .62 * r || onPath(x, z, .08)
+    || sites.some(lot => Math.hypot(x - lot.x, z - lot.z) < .61 * lot.scale)
+    || Math.hypot(x - site.x, z - site.z) < .57 * site.scale, flowers);
   for (let i = 0; i < 4; i++) {
     const a = i * Math.PI / 2;
     town.place(pier(r, (i % 2 ? width : depth) / 2 - 1.014), 0, 0, 0, a);
@@ -665,7 +769,7 @@ export function harbor(width: number, depth: number): Models {
       const phi = j / count * Math.PI / 2, angle = phi + a;
       const rho = r * (.793 + .092 * Math.sin(j * 4.3 + i * 1.39));
       const x = Math.cos(angle) * rho, z = Math.sin(angle) * rho;
-      if (j % 2 === 0) town.add('leaf', j % 4 ? '#e5b979' : '#a89d8d', x * r * 1.01 / rho, -.383, z * r * 1.01 / rho, .334, .368, .423);
+      if (j % 2 === 0) town.add('peg', j % 4 ? '#e5b979' : '#a89d8d', x * r * 1.01 / rho, -.391, z * r * 1.01 / rho, .288, .279, .288);
       if (Math.min(Math.abs(x), Math.abs(z)) < .379 || onPath(x, z, .164)) continue;
       if (Math.hypot(x - site.x, z - site.z) < .84 * site.scale + .225) continue;
       if (sites.some(lot => Math.hypot(x - lot.x, z - lot.z) < .857 * lot.scale + .215)) continue;
@@ -678,6 +782,7 @@ export function harbor(width: number, depth: number): Models {
   }
   const base = new Models();
   base.add('soft', '#da8a52', 0, .037, 0, 1.212, .119, .552);
+  for (const side of [-1, 1]) base.add('brick', gold, side * .467, .112, 0, .507, .082, .227, 0, Math.PI / 2);
   for (const side of [-1, 1]) {
     for (const edge of [-1, 1]) base.add('box', '#1a8597', side * .161, .477, edge * .142, .072, .891, .076, 0, 0, side * .37);
   }
@@ -695,10 +800,11 @@ export function wheel(): Models {
     const x = Math.cos(a), y = Math.sin(a);
     model.add('box', '#e76335', x * .317, y * .317, 0, .668, .039, .094, 0, 0, a);
     model.add('round', [gold,'#e9483e','#20abb9','#f78b93'][i % 4], x * radius, y * radius, 0, 2 * cabin, 2 * cabin, 2 * depth);
-    model.add('round', glass, x * radius, y * radius, .123, .144, .144, .103);
+    model.add('stud', glass, x * radius, y * radius, .146, .15, .063, .15, Math.PI / 2);
+    model.add('stud', cream, x * .409, y * .409, .057, .076, .042, .076, Math.PI / 2);
   }
   model.add('drum', gold, 0, 0, 0, .302, .429, .302, Math.PI / 2);
-  model.add('round', '#ff6145', 0, 0, .206, .192);
+  model.add('stud', '#ff6145', 0, 0, .228, .2, .074, .2, Math.PI / 2);
   return model;
 }
 
@@ -711,6 +817,9 @@ export function dieModel(landmark = false): Models {
   die.add('dice', landmark ? '#8b51da' : '#fbf6e9', 0, 0, 0, 1);
   dieFaces.forEach(([pitch, yaw], i) => {
     const face = new Models(), n = i + 1;
+    // 各面的点数板像嵌入圆角骨架的一片薄砖。沿用骰体原尺寸和旋转轴，六面使用相同厚度。
+    face.add('soft', landmark ? '#6035a2' : '#dfcba6', 0, 0, .495, .766, .766, .015);
+    face.add('soft', landmark ? '#9661e5' : '#fffaf0', 0, 0, .498, .741, .741, .014);
     const dots = n % 2 ? [[0,0]] : [];
     if (n > 1) dots.push([-1,1], [1,-1]);
     if (n > 3) dots.push([-1,-1], [1,1]);
@@ -719,8 +828,8 @@ export function dieModel(landmark = false): Models {
       const d = n === 1 ? .287 : .173;
       const rim = landmark ? '#633da4' : '#c2ab8e';
       const color = landmark ? cream : n === 1 || n === 4 ? '#d72e23' : '#183745';
-      face.add('dot', rim, u * .247, v * .247, .501, d + .029);
-      face.add('dot', color, u * .247, v * .247, .502, d);
+      face.add('dot', rim, u * .247, v * .247, .506, d + .033);
+      face.add('stud', color, u * .247, v * .247, .507, d, .018, d, Math.PI / 2);
     }
     die.place(face, 0, 0, 0, yaw * Math.PI / 2, 1, pitch * Math.PI / 2);
   });
@@ -772,8 +881,8 @@ function adorn(head: Models, index: number, color: string): void {
   }
 }
 
-/** 输入玩家颜色、形象、共用几何与材质、公开行动状态，返回固定底座、上身与独立眼睑。 */
-export function mascot(color: string, avatar: string | undefined, shapes: ReturnType<typeof primitives>, material: MeshLambertMaterial,
+/** 输入玩家颜色、形象、共用几何与材质、公开行动状态，返回底座、腰轴、双臂与独立眼睑。 */
+export function mascot(color: string, avatar: string | undefined, shapes: ReturnType<typeof primitives>, material: Material,
   pose: 'showcase' | 'free' | 'bound' | 'rest' | 'jailed') {
   const showcase = pose === 'showcase';
   avatar ??= '';
@@ -794,39 +903,36 @@ export function mascot(color: string, avatar: string | undefined, shapes: Return
   const eye = '#232c3e';
   // 棋托下沿是模型唯一的零高度。鞋子和棋托不参加呼吸、点头或展台入场动作。
   const stand = new Models();
-  stand.add('rim', '#684138', 0, .011, 0, .528, .022);
-  stand.add('rim', color, 0, .052, 0, .554, .076);
-  stand.add('rim', '#ffca60', 0, .036, 0, .556, .012);
-  stand.add('rim', '#ffe0a3', 0, .092, 0, .562, .024);
-  stand.add('rim', '#fff2c7', 0, .107, 0, .522, .016);
-  stand.add('rim', '#daab70', 0, .116, .032, .39, .004, .323);
-  pawn.add('round', panda || bird ? ink : fur, 0, .294, 0, .393, .391, .35);
-  pawn.add('round', cream, 0, .27, .129, .242, .253, .13);
-  pawn.add('round', color, 0, .419, 0, .484, .147, .448);
+  stand.add('soft', '#67442f', 0, .015, 0, .493, .03, .432);
+  stand.add('soft', color, 0, .061, 0, .542, .078, .473);
+  stand.add('soft', '#ffcb48', 0, .041, 0, .546, .017, .478);
+  stand.add('soft', '#ffedb2', 0, .101, 0, .531, .029, .46);
+  for (const side of [-1, 1]) stand.add('stud', '#e4ab45', side * .175, .127, -.144, .107, .03, .107);
+  pawn.add('cap', panda || bird ? ink : fur, 0, .296, 0, .355, .279, .303);
+  pawn.add('cap', cream, 0, .283, .137, .202, .204, .075);
+  pawn.add('soft', color, 0, .404, 0, .438, .109, .398);
   pawn.add('soft', color, .133, .351, .186, .091, .26, .064, 0, .25, .269);
   for (const i of [0, 1]) pawn.add('soft', cream, .153 - i * .006, .251 + i * .023, .186, .094, .013, .067, 0, .25, .269);
-  pawn.add('round', gold, -.054, .397, .216, .075);
-  head.add(robot ? 'soft' : 'round', traveler ? '#ffdab1' : panda ? cream : fur, 0, 0, 0, .614, .54, .536);
+  pawn.add('stud', gold, -.054, .397, .205, .075, .034, .075, Math.PI / 2);
+  head.add('cap', traveler ? '#ffdab1' : panda ? cream : fur, 0, 0, 0, .589, .49, .484);
+  // 头顶保留拼接点，带帽的人偶由帽檐遮住卡口。
+  if (animal && !dragon) head.add('stud', panda ? cream : fur, 0, .268, -.008, .171, .059, .171);
   if (traveler) {
-    head.add('round', hair, 0, .029, -.084, .645, .567, .483);
+    head.add('cap', hair, 0, .026, -.1, .622, .523, .394);
+    head.add('cap', hair, 0, .216, .017, .625, .157, .472);
     for (const side of [-1, 1]) {
-      head.add('round', '#ffbf94', side * .293, -.036, .032, .097, .126, .087);
-      head.add('round', hair, side * .248, .08, .117, .112, .279, .159, -.09, 0, .36 * side);
+      head.add('stud', '#ffbf94', side * .298, -.046, .078, .108, .067, .108, 0, 0, Math.PI / 2);
+      head.add('cap', hair, side * .256, .083, .144, .093, .207, .171);
     }
-    for (const i of [-2,-1,0,1,2]) {
-      const side = i < 1 ? 1 : -1;
-      head.add('round', hair, i * .091, .184, .202 - i * i * .013, .14, i ? .199 : .172, .118, -.32, 0, -.61 * side);
-    }
-    pawn.add('soft', '#a0542f', 0, .297, -.159, .324, .25, .184);
+    for (const i of [-2,-1,0,1,2]) head.add('cap', hair, i * .099, .179 + (i % 2) * .013,
+      .211 - i * i * .006, .104, i === 0 ? .167 : .136, .112);
+    pawn.add('brick', '#a0542f', 0, .294, -.159, .313, .23, .164);
     pawn.add('soft', '#d68b40', 0, .326, -.237, .32, .135, .067);
     pawn.add('soft', gold, 0, .282, -.276, .059, .063, .029);
-    for (const side of [-1, 1]) {
-      pawn.add('round', wood, .139 * side, .32, .112, .046, .205, .087, .189);
-      if (side > 0) sleeve.add('round', '#ffd4a9', .053, -.129, .038, .113, .111, .119);
-      else pawn.add('round', '#ffd4a9', -.223, .256, .108, .113, .111, .119);
-    }
+    for (const side of [-1, 1]) pawn.add('round', wood, .139 * side, .32, .112, .046, .205, .087, .189);
+    sleeve.add('cap', '#ffd4a9', .066, -.137, .033, .112, .111, .119);
   }
-  if (bird) head.add('round', cream, 0, -.039, .102, .537, .395, .421);
+  if (bird) head.add('cap', cream, 0, -.032, .215, .502, .345, .157);
   if (robot) {
     head.add('soft', '#d8edef', 0, 0, .215, .586, .414, .143);
     head.add('soft', ink, 0, 0, .218, .536, .364, .156);
@@ -838,20 +944,20 @@ export function mascot(color: string, avatar: string | undefined, shapes: Return
   }
   const muzzle = puppy || otter || dragon || avatar === 'shiba' || avatar === 'red_fox';
   if (muzzle) {
-    head.add('round', cream, 0, -.089, .19, .413, .211, .195);
+    head.add('cap', cream, 0, -.093, .221, .365, .152, .134);
   }
-  if (puppy) head.add('round', cream, 0, .093, .201, .102, .314, .131);
-  if (avatar === 'cow_cat') head.add('round', ink, -.134, .137, .105, .27, .203, .218);
+  if (puppy) head.add('cap', cream, 0, .093, .231, .088, .295, .057);
+  if (avatar === 'cow_cat') head.add('cap', ink, -.149, .167, .169, .233, .159, .151);
   if (avatar === 'orange_tabby' || avatar === 'british_shorthair') {
-    for (const i of [-1,0,1]) head.add('round', avatar === 'orange_tabby' ? '#bb5e2f' : '#69647e', i * .075, .157, .194, .042, .153, .076, -.54);
+    for (const i of [-1,0,1]) head.add('cap', avatar === 'orange_tabby' ? '#bb5e2f' : '#69647e', i * .075, .182, .22, .042, .116, .062, -.27);
   }
   if (dragon) for (let i = 0; i < 3; i++) head.add('cone', '#f98556', 0, .272 - i * .041, -.078 * i, .111, .192, .108, -.29);
   for (const side of [-1, 1]) {
     if (puppy) {
-      head.add('round', '#64382b', .275 * side, .007, .018, .165, .424, .248, 0, 0, side * .265);
+      head.add('cap', '#64382b', .289 * side, .007, .018, .144, .424, .211, 0, 0, side * .191);
     } else if (otter || dragon) {
-      head.add('round', fur, .212 * side, .186, 0, .155, .155, .104);
-      head.add('round', '#ffc38f', .212 * side, .193, .044, .096, .096, .048);
+      head.add('cap', fur, .212 * side, .242, 0, .155, .155, .132);
+      head.add('stud', '#ffc38f', .212 * side, .276, .064, .081, .031, .081, Math.PI / 2);
       if (dragon) head.add('cone', gold, .151 * side, .242, 0, .126, .22, .13, 0, 0, -.356 * side);
     } else if (frog || panda || robot) {
       head.add('round', frog ? fur : robot ? color : eye, .207 * side, robot ? 0 : .199, 0, .213);
@@ -863,10 +969,15 @@ export function mascot(color: string, avatar: string | undefined, shapes: Return
     } else if (animal && !bird) {
       const h = bunny ? .461 : avatar === 'red_fox' ? .36 : .227, y = bunny ? .292 : .204;
       const ear = avatar === 'red_fox' || avatar === 'cow_cat' ? ink : fur;
-      head.add(bunny ? 'round' : 'cone', ear, .178 * side, y, 0, .216, h, .182, 0, 0, -.289 * side);
-      head.add(bunny ? 'round' : 'cone', '#ffb0a4', .174 * side, y + .016, .068, .104, h * .67, .072, 0, 0, -.289 * side);
+      if (bunny) {
+        head.add('cap', ear, .17 * side, y + .028, 0, .157, h, .144, 0, 0, -.138 * side);
+        head.add('cap', '#ffad9e', .174 * side, y + .063, .068, .081, h * .595, .052, 0, 0, -.138 * side);
+      } else {
+        head.add('roof', ear, .192 * side, y + .027, 0, .209, h, .18, 0, 0, -.221 * side);
+        head.add('roof', '#ffb0a4', .192 * side, y + .033, .051, .12, h * .67, .096, 0, 0, -.221 * side);
+      }
     }
-    const ex = .112 * side, ez = robot || bird ? .304 : panda ? .286 : .247;
+    const ex = .112 * side, ez = robot || bird ? .302 : panda ? .286 : .249;
     if (avatar === 'detective') head.add('hoop', ink, ex, .018, ez + .023, .201, .19, .122);
     if (avatar === 'pirate' && side === -1) head.add('round', ink, ex, .022, ez, .181, .154, .078);
     else {
@@ -874,46 +985,49 @@ export function mascot(color: string, avatar: string | undefined, shapes: Return
       eyes.add('round', '#ffffff', ex - .012, .023, ez + .024, .029);
       if (showcase) eyes.add('round', robot ? '#fffdf6' : '#a7c9e5', ex + .011, -.022, ez + .025, .014);
     }
-    if (!robot) head.add('round', '#ff927e', .176 * side, -.054, ez - .03, .081, .044, .03);
+    if (!robot) head.add('cap', '#ff927e', .18 * side, -.054, bird ? .291 : .244, .071, .036, .017);
     if (['cat', 'orange_tabby', 'cow_cat', 'british_shorthair', 'bunny'].includes(avatar)) {
-      for (const i of [0,1]) head.add('round', '#694b44', .106 * side, -.058 - i * .031, .243 - .01 * i, .058, .012, .011, 0, .41 * side, -.16 * i * side);
+      for (const i of [0,1]) head.add('soft', '#694b44', .106 * side, -.058 - i * .031, .245, .058, .012, .011, 0, 0, -.16 * i * side);
     }
-    stand.add('round', '#76452e', .11 * side, .13, .111, .157, .042, .178);
-    stand.add('round', penguin ? gold : color, .11 * side, .158, .108, .162, .099, .185);
-    if (side > 0) sleeve.add('round', fur, .019, -.082, -.01, .13, .202, .156, 0, 0, .546);
-    else pawn.add('round', fur, -.189, .303, .06, .13, .202, .156, 0, 0, -.546);
+    stand.add('soft', '#76452e', .106 * side, .128, .066, .163, .031, .241);
+    stand.add('cap', penguin ? gold : color, .106 * side, .167, .071, .162, .09, .24);
   }
+  sleeve.add('cap', fur, .041, -.082, -.01, .119, .2, .142, 0, 0, .416);
+  sleeve.add('stud', color, .079, -.02, -.012, .091, .032, .091, 0, 0, -Math.PI / 2);
   if (!robot) {
-    if (!bird && animal) pawn.add('round', fur, -.179, .231, -.128, .167);
-    if (animal) head.add('round', bird ? '#ff9618' : eye, 0, -.039, bird ? .326 : muzzle ? .29 : .267, bird ? .098 : .054, .042, .047);
-    if (!bird) for (const side of [-1, 1]) head.add('box', eye, .019 * side, -.078, muzzle ? .285 : .255, .049, .013, .015, 0, 0, .5 * side);
+    if (!bird && animal) pawn.add('cap', fur, -.179, .231, -.128, .147);
+    if (animal) head.add('cap', bird ? '#ff9618' : eye, 0, -.039, bird ? .315 : muzzle ? .29 : .25, bird ? .098 : .054, .042, .054);
+    if (!bird) for (const side of [-1, 1]) head.add('box', eye, .019 * side, -.078, muzzle ? .29 : .246, .049, .013, .015, 0, 0, .5 * side);
   }
   if (avatar === 'explorer' || avatar === 'detective') {
-    head.add('drum', '#d69a55', 0, .19, 0, .673, .049);
-    head.add('round', '#ffcc75', 0, .216, 0, .493, .307, .478);
-    head.add('drum', wood, 0, .239, 0, .492, .045);
+    head.add('cap', '#d69a55', 0, .184, .028, .69, .048, .558);
+    head.add('cap', '#ffcc75', 0, .276, 0, .579, .185, .512);
+    head.add('soft', wood, 0, .239, 0, .593, .052, .521);
+    for (const side of [-1, 1]) head.add('stud', '#ffcc75', .131 * side, .389, 0, .141, .049, .141);
     if (avatar === 'explorer') {
       head.add('box', wood, 0, .255, .254, .158, .035, .06);
       for (const side of [-1, 1]) {
-        head.add('round', '#167381', side * .105, .255, .232, .168, .148, .079);
-        head.add('hoop', gold, side * .105, .255, .252, .189, .169, .236);
-        head.add('round', '#c9ffff', side * .105 - .022, .284, .265, .06, .021, .01, 0, 0, .473);
+        head.add('stud', '#167381', side * .105, .269, .281, .166, .054, .146, Math.PI / 2);
+        head.add('hoop', gold, side * .105, .269, .302, .189, .169, .236);
+        head.add('round', '#c9ffff', side * .105 - .022, .296, .31, .06, .021, .01, 0, 0, .473);
       }
     } else head.add('round', gold, 0, .239, .25, .079);
   } else if (avatar === 'wizard') {
-    head.add('drum', '#6e4fae', 0, .185, 0, .716, .053);
-    head.add('cone', '#7450a8', .053, .39, 0, .499, .485, .494, 0, 0, -.231);
-    head.add('round', gold, .113, .627, 0, .089);
+    head.add('cap', '#6e4fae', 0, .186, 0, .716, .053, .604);
+    head.add('soft', '#8051c8', 0, .267, 0, .548, .14, .498);
+    head.add('plate', '#7643ab', .038, .401, 0, .347, .138);
+    head.add('peg', '#9762cf', .091, .53, 0, .179, .136);
+    head.add('stud', gold, .091, .625, 0, .116, .053, .116);
   } else if (avatar === 'chef') {
-    head.add('drum', cream, 0, .248, 0, .431, .156);
-    for (const i of [-1,0,1]) head.add('round', '#fffdf0', i * .172, .332 - .039 * Math.abs(i), 0, .26, .24, .424);
+    head.add('soft', cream, 0, .229, 0, .556, .118, .485);
+    for (const i of [-1,0,1]) head.add('brick', '#fffdf0', i * .178, .356 - .039 * Math.abs(i), 0, .407, .18, .178, 0, Math.PI / 2);
   } else if (avatar === 'astronaut') {
-    head.add('round', cream, 0, .037, -.117, .704, .665, .575);
+    head.add('cap', cream, 0, .037, -.117, .704, .665, .575);
     head.add('hoop', '#4074a1', 0, 0, .114, .645, .571, .615);
     for (const side of [-1,1]) head.add('round', color, .346 * side, .02, -.017, .107, .213, .214);
   } else if (avatar === 'pirate') {
-    head.add('round', '#e45645', 0, .203, -.01, .537, .293, .48);
-    head.add('drum', '#b0362d', 0, .174, 0, .552, .082);
+    head.add('cap', '#e45645', 0, .244, -.01, .576, .226, .514);
+    head.add('soft', '#b0362d', 0, .174, 0, .636, .082, .536);
     head.add('round', gold, .24, .167, .134, .103);
   } else if (avatar === 'elf' || avatar === 'giant_panda') {
     for (const side of [-1,1]) head.add('leaf', side === 1 ? '#4aaf53' : '#97d242', side * .055, .327, 0, .107, .207, .093, 0, 0, -.86 * side);
@@ -943,17 +1057,24 @@ export function mascot(color: string, avatar: string | undefined, shapes: Return
   const pitch = showcase ? -.175 : -.4;
   pawn.place(head, 0, .659, 0, 0, 1, pitch);
   const model = stand.group(shapes, material, showcase);
-  const body = pawn.group(shapes, material, showcase);
+  const torso = pawn.group(shapes, material, showcase);
   const lids = eyes.group(shapes, material, false);
   lids.userData.asleep = pose === 'rest';
   lids.rotation.x = pitch;
   lids.position.set(0, .659, 0);
   lids.translateY(.017);
-  const hand = sleeve.group(shapes, material, showcase);
+  const hand = sleeve.group(shapes, material, showcase), left = sleeve.group(shapes, material, showcase);
   hand.position.set(.17, .385, .07);
-  body.add(lids, hand);
+  left.position.set(-.17, .385, .07);
+  left.scale.x = -1;
+  torso.add(lids, hand, left);
+  // 腰轴与鞋面相连。转身、起跳和弯腰都保留每个部件的刚性，手牌仍从掌心飞出。
+  const body = new Group(), waist = .184;
+  torso.position.y = -waist;
+  body.position.y = waist;
+  body.add(torso);
   model.add(body);
-  return { model, body, eyes: lids, hand };
+  return { model, body, eyes: lids, hand, left, waist };
 }
 
 /** 输入模型组，释放实例缓冲，保留各组共享的形状和材质，无返回值。 */

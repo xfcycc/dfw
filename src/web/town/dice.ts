@@ -1,6 +1,6 @@
 import {
   CircleGeometry, Color, Group, InstancedMesh, Mesh, MeshPhongMaterial, Object3D, ShaderMaterial, Vector3,
-  type MeshLambertMaterial,
+  type Material,
 } from 'three';
 import { playDiceImpact } from '../audio';
 import { dieModel, grassY, type primitives, release, roofSites, station, wheelRim } from './models';
@@ -8,7 +8,7 @@ import { landmark } from './landmarks';
 import { surfaces, type Toss } from './throw';
 
 /** 输入共用几何体和材质，返回岛上建筑、骰子和世界空间中的接触反馈。 */
-export function createTownDie(shapes: ReturnType<typeof primitives>, material: MeshLambertMaterial) {
+export function createTownDie(shapes: ReturnType<typeof primitives>, material: Material) {
   const village = new Group();
   const buildings = {
     clock: station().group(shapes, material),
@@ -72,7 +72,7 @@ export function createTownDie(shapes: ReturnType<typeof primitives>, material: M
         #include <colorspace_fragment>
       }`,
   }));
-  const dust = new InstancedMesh(shapes.leaf, material, 18);
+  const dust = new InstancedMesh(shapes.peg, material, 12);
   dust.frustumCulled = false;
   const part = new Object3D(), edge = new Vector3(), local = new Vector3(), up = new Vector3(0, 1, 0);
   stage.add(spin, dieShadow, dust);
@@ -83,7 +83,7 @@ export function createTownDie(shapes: ReturnType<typeof primitives>, material: M
     stage.visible = !!toss;
     contact.visible = false;
     building.rotation.x = building.rotation.z = 0;
-    building.scale.y = building.scale.x;
+    building.position.y = grassY;
     if (!toss) return;
     const { start, duration, site, frames, hits, face } = toss;
     if (started !== start) {
@@ -134,7 +134,8 @@ export function createTownDie(shapes: ReturnType<typeof primitives>, material: M
       const recoil = Math.exp(-sinceRoof / 119) * Math.sin(Math.max(0, sinceRoof) * .035) * Math.min(1, target.speed / 7);
       building.rotation.x = -.052 * recoil;
       building.rotation.z = local.x * .21 * recoil;
-      building.scale.y *= 1 - .043 * recoil;
+      // 积木围绕底座回摆，受力一侧轻微下沉，墙砖和凸点保持刚性。
+      building.position.y -= building.scale.y * .052 * Math.abs(recoil);
     }
     const hitIndex = hits.findLastIndex(h => h.frame <= index);
     dust.visible = hitIndex >= 0;
@@ -168,7 +169,7 @@ export function createTownDie(shapes: ReturnType<typeof primitives>, material: M
       part.position.multiplyScalar(spread).add(hit.p);
       if (!grass && !wheel) part.position.addScaledVector(hit.normal, spread);
       part.position.y += rise - (grass ? 0 : 1.47 * u * u);
-      part.scale.set(grass ? .085 : wheel ? .086 : .138, wheel ? .44 : .24, wheel ? .094 : .056)
+      part.scale.set(grass ? .094 : wheel ? .085 : .157, wheel ? .361 : grass ? .061 : .108, grass ? .088 : wheel ? .075 : .148)
         .multiplyScalar((1 - u) * strength);
       part.updateMatrix();
       dust.setMatrixAt(i, part.matrix);

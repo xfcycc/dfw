@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ThemedSelect from '../components/ThemedSelect.vue';
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
+import { useBoardView } from '../town/preference';
 import { useRouter } from 'vue-router';
 import type { ArchiveSnapshot, HistoryEntry, HistoryPage, RoomArchive, Session, Tile } from '../../shared/types';
 import { archiveRequest, formatArchiveCode, normalizeArchiveCode } from '../archive';
@@ -13,6 +14,9 @@ withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
 const emit = defineEmits<{ restoring: [value: boolean] }>();
 const router = useRouter();
 const game = useGameStore();
+const { town } = useBoardView();
+const flatPreview = ref(false);
+const previewPanel = ref<HTMLElement>();
 const inputCode = ref(localStorage.getItem('dfw:archive:last') || '');
 const recent = ref(recentRooms());
 const archive = ref<RoomArchive | null>(null);
@@ -59,7 +63,14 @@ async function selectSnapshot(snapshotId?: string): Promise<void> {
   const current = ++previewGeneration; const roomGeneration = generation; previewLoading.value = true; selectedTile.value = null; showRestore.value = false; error.value = '';
   try {
     const value = await archiveRequest<ArchiveSnapshot>('archives/snapshot', { archiveCode: archive.value.archiveCode, snapshotId });
-    if (current === previewGeneration && roomGeneration === generation) preview.value = value;
+    if (current === previewGeneration && roomGeneration === generation) {
+      preview.value = value;
+      // 窄屏下时间线在只读棋盘下方，选中进度后让新局面进入视口。
+      if (town.value && window.matchMedia('(max-width: 900px)').matches) {
+        await nextTick();
+        previewPanel.value?.scrollIntoView({ block: 'start' });
+      }
+    }
   } catch (cause) { if (current === previewGeneration && roomGeneration === generation) error.value = cause instanceof Error ? cause.message : '无法读取保存点'; }
   finally { if (current === previewGeneration) previewLoading.value = false; }
 }
@@ -118,7 +129,7 @@ onMounted(() => { game.disconnect(); if (inputCode.value) void load(); });
             <p v-if="!entries.length" class="muted">没有符合条件的记录。</p><button v-for="entry in entries" :key="entry.sequence" class="archive-event" :class="{ selected: entry.snapshotId === preview?.snapshotId }" @click="selectSnapshot(entry.snapshotId)"><time>{{ time(entry.at) }} · {{ entry.turnNumber == null ? '行动编号未保存' : `第 ${entry.turnNumber} 次行动` }}</time><strong>{{ entry.actorName ? `${entry.actorName} · ` : '' }}{{ entry.text }}</strong><span class="muted">{{ entry.type === 'legacy_log' ? '旧日志：查看迁移时的基线局面' : '查看完成后的局面 ↗' }}</span></button><button v-if="nextCursor" class="button secondary full" :disabled="historyLoading" @click="history(true)">{{ historyLoading ? '正在读取…' : '更早的记录' }}</button>
           </section>
           <div class="archive-preview-column">
-            <section v-if="preview" class="panel archive-preview"><div class="section-heading"><h2>保存时的局面</h2><span>只读回顾</span></div><p class="muted">{{ time(preview.at) }} · 第 {{ preview.turnNumber }} 次行动 · 版本 {{ preview.version }}</p><p v-if="previewLoading" class="notice">正在读取保存点…</p><p v-if="preview.restoreError" class="notice warning">{{ preview.restoreError }}</p><p v-if="preview.label" class="notice">{{ preview.label }}</p><Board v-if="state?.board.length" :key="preview.snapshotId" :room="state" spectator @select="selectedTile = $event" /><p v-else class="muted">此保存点处于大厅，尚未生成棋盘。</p><div v-if="state" class="archive-assets"><div v-for="player in state.players" :key="player.id" class="archive-list-row"><strong>{{ player.name }}{{ player.id === state.hostId ? ' · 房主' : '' }}</strong><span>现金 ¥{{ player.cash.toLocaleString() }} · 地产 {{ state.board.filter(tile => tile.ownerId === player.id).length }} 块 · 净资产 ¥{{ player.netWorth?.toLocaleString() ?? '—' }}</span></div></div><p class="muted">手牌与私人报价不在公开历史中展示。恢复后由分配到该角色的玩家查看。</p><button class="button primary full" :disabled="!preview.restorable || previewLoading" @click="chooseRestore">从这个进度继续 ↗</button></section>
+            <section v-if="preview" ref="previewPanel" class="panel archive-preview"><div class="section-heading"><h2>保存时的局面</h2><span>只读回顾</span></div><p class="muted">{{ time(preview.at) }} · 第 {{ preview.turnNumber }} 次行动 · 版本 {{ preview.version }}</p><p v-if="previewLoading" class="notice">正在读取保存点…</p><p v-if="preview.restoreError" class="notice warning">{{ preview.restoreError }}</p><p v-if="preview.label" class="notice">{{ preview.label }}</p><Board v-if="state?.board.length" :key="town && !flatPreview ? archive.roomId : preview.snapshotId" :town="town && !flatPreview" :room="state" spectator @unavailable="flatPreview = true" @select="selectedTile = $event" /><p v-else class="muted">此保存点处于大厅，尚未生成棋盘。</p><div v-if="state" class="archive-assets"><div v-for="player in state.players" :key="player.id" class="archive-list-row"><strong>{{ player.name }}{{ player.id === state.hostId ? ' · 房主' : '' }}</strong><span>现金 ¥{{ player.cash.toLocaleString() }} · 地产 {{ state.board.filter(tile => tile.ownerId === player.id).length }} 块 · 净资产 ¥{{ player.netWorth?.toLocaleString() ?? '—' }}</span></div></div><p class="muted">手牌与私人报价不在公开历史中展示。恢复后由分配到该角色的玩家查看。</p><button class="button primary full" :disabled="!preview.restorable || previewLoading" @click="chooseRestore">从这个进度继续 ↗</button></section>
             <section class="panel"><div class="section-heading"><h2>手动保存点</h2><span>自动进度可从时间线选择</span></div><p v-if="!archive.bookmarks.length" class="muted">还没有手动标记。每次成功操作的进度已经自动保存。</p><button v-for="point in archive.bookmarks" :key="point.snapshotId" class="archive-event" @click="selectSnapshot(point.snapshotId)"><time>{{ time(point.at) }} · 第 {{ point.turnNumber }} 次行动</time><strong>{{ point.label || '手动存档' }}</strong></button><button v-if="archive.nextCursor" class="button secondary full" :disabled="bookmarksLoading" @click="moreBookmarks">更早的保存点</button></section>
           </div>
         </div>

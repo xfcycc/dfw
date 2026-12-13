@@ -21,6 +21,7 @@ import ChibiLettering from '../components/ChibiLettering.vue';
 import ReadyIcon from '../components/ReadyIcon.vue';
 import Logo from '../components/Logo.vue';
 import Board from '../components/Board.vue';
+import BrickIcon from '../components/BrickIcon.vue';
 import TownDock from '../components/TownDock.vue';
 import TownBill from '../components/TownBill.vue';
 import TownWelcome from '../components/TownWelcome.vue';
@@ -41,6 +42,7 @@ import { RESPONSE_CARDS } from '../anime-cards';
 import { cardEffect, cardSummary } from '../card-summary';
 import CardTargetPicker from '../components/CardTargetPicker.vue';
 import ContentCard from '../components/ContentCard.vue';
+import ChoiceCard from '../components/ChoiceCard.vue';
 import HandSlots from '../components/HandSlots.vue';
 import CardReveal from '../components/CardReveal.vue';
 import ActivityDialog from '../components/activities/ActivityDialog.vue';
@@ -316,6 +318,10 @@ const isGameSession = computed(() => !!game.room && game.room.status !== 'lobby'
 const townStage = computed(() => town.value && isGameSession.value ? '#town-stage' : undefined);
 const townReplay = shallowRef<Reveal>();
 const revealPaused = computed(() => game.opening || boardAnimating.value || game.settling && !game.settlementRevealing || activityPresenting.value || rouletteRevealing.value);
+// 矮竖屏揭卡时借用动态区，收牌后沿用玩家原来的展开状态，视角与聊天偏好不变。
+const expandPresentation = computed(() => !props.spectator && desktopViewport.value.height <= 752
+  && desktopViewport.value.height >= desktopViewport.value.width
+  && (!!game.opening || !!townReplay.value || (game.cardReveals.length > 0 && !revealPaused.value)));
 // 只描述正在展示的牌，下一张可能是尚未翻开的私人补给。
 const townPresentation = computed(() => {
   if (!town.value) return;
@@ -422,7 +428,7 @@ function handBadge(card: Card): string {
 const drafting = computed(() => !!selectedCard.value && selectedCardActive.value && !restricted(selectedCard.value));
 const mapChoice = computed(() => choice.value && ['free_upgrade', 'full_upgrade', 'self_destroy', 'opponent_destroy'].includes(choice.value.type) ? choice.value : null);
 const targetKind = computed(() => mapChoice.value ? 'tile' : drafting.value && TILE_CARDS.includes(selectedCard.value!.kind) ? 'tile' : drafting.value && PLAYER_CARDS.includes(selectedCard.value!.kind) ? 'player' : null);
-const foldCardStory = computed(() => town.value && mobileViewport.value && drafting.value && !!targetKind.value);
+const foldCardStory = computed(() => town.value && (mobileViewport.value || (drafting.value && !!targetKind.value)));
 const targeting = computed(() => targetKind.value !== null && (modal.value === 'card' || modal.value === 'choice'));
 const mapTargeting = computed(() => mapPicking.value && targeting.value && targetKind.value === 'tile' && !game.settling && !game.cardReveals.length);
 // 竖屏地图点选临时借用聊天区。回到列表、取消或出牌后恢复原来的布局。
@@ -460,7 +466,7 @@ const targetHint = computed(() => {
 /** 输入房间地块与玩家，返回合法地块及带禁用原因的玩家；地块携带价格和建筑插画。 */
 const dialogTargets = computed(() => {
   if (targetKind.value === 'player') return (game.room?.players ?? []).map(player => ({ id: player.id, name: `${player.name}${player.id === game.me?.id ? '（我）' : ''}`, detail: ['swap', 'swapAny', 'shadowstep', 'sap'].includes(selectedCard.value?.kind ?? '') ? `位置：${game.room?.board[player.position]?.name ?? player.position} · ${player.position}号${player.jailed ? ' · 服刑中' : ''}` : `现金 ¥${player.cash.toLocaleString()} · 手牌 ${player.cardCount ?? '—'}`, avatarId: player.avatarId, color: player.color, reason: eligiblePlayers.value.includes(player.id) ? '' : player.bankrupt ? '该玩家已破产' : player.id === game.me?.id ? '不能选择自己' : selectedCard.value?.kind === 'sap' ? '目标不在前后3格内' : selectedCard.value?.kind === 'shadowstep' ? '目标不在前后6格内' : '不满足本牌的上限或服刑条件' })).sort((a, b) => Number(!!a.reason) - Number(!!b.reason));
-  if (targetKind.value === 'tile') return (game.room?.board ?? []).filter(tile => eligibleTiles.value.includes(tile.id)).map(tile => ({ id: String(tile.id), name: `${tile.name}${hasPropertyEffects(tile, game.room?.constructionEffects) ? ' ✦' : ''} · ${tile.id}号`, detail: tile.type === 'property' ? `归属：${game.room?.players.find(p => p.id === tile.ownerId)?.name ?? '无主地产'} · ${tile.level}级${tile.mortgaged ? ' · 抵押' : ''}` : '公共地块', tile }));
+  if (targetKind.value === 'tile') return (game.room?.board ?? []).filter(tile => eligibleTiles.value.includes(tile.id)).map(tile => ({ id: String(tile.id), name: `${tile.name}${hasPropertyEffects(tile, game.room?.constructionEffects) ? ' ✦' : ''} · ${tile.id}号`, detail: tile.type === 'property' ? `归属：${game.room?.players.find(p => p.id === tile.ownerId)?.name ?? '无主地产'} · ${tile.level}级${tile.mortgaged ? ' · 抵押' : ''}` : '公共地块', color: game.room?.players.find(p => p.id === tile.ownerId)?.color, tile }));
   return [];
 });
 const canEndTurn = computed(() => !drafting.value && canPlay.value && game.room?.phase === 'manage' && !game.room.pending);
@@ -850,7 +856,7 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
         </FitPanel>
       </section>
       <template v-else>
-        <div class="game-layout immersive-layout" :class="{ 'expanded-map': town && expandedTown }">
+        <div class="game-layout immersive-layout" :class="{ 'expanded-map': town && (expandedTown || expandPresentation) }">
           <div v-if="detachedDashboard" class="mobile-turn game-board immersive-board"><div id="mobile-turn-status" class="workbench-center"></div></div>
           <section class="map-panel"><div ref="mapView" class="board-view">
             <Board ref="board" :town="town" :opening="town && game.opening" :inspect="townInspection" :covered="!!game.opening || !!townReplay || !!game.cardReveals.length || !!game.room.activity || !!liveSelectedTile && !tilePoint || !!modal && !fieldMapRequest && (!mapTargeting || mapConfirmOpen)" @unavailable="townUnavailable" :paused="!!game.cardReveals.length" :classic-layout="classicLayout" :desktop-dice="!mobileViewport" :status-target="detachedDashboard ? '#mobile-turn-status' : undefined" :dashboard-target="detachedDashboard ? '#room-dashboard' : undefined" :presentation-epoch="game.presentationEpoch" :live="game.connection === 'online' && !game.room.recoveryPending" :room="game.room" :spectator="spectator" :spectator-follow="spectatorFollowing" compact :bounded="false" :stretch="isSingleScreen" :me-id="game.me?.id" :incoming-trade="game.privateData?.trade" :decision="hasCentralDecision || drafting" :targeting="!!fieldMapRequest || mapTargeting" :target-hint="fieldMapHint ?? targetHint" :eligible-tiles="fieldMapRequest ? fieldMapOptions.map(option => option.id) : eligibleTiles" :selected-target="targetTileId" :selected-targets="fieldMapRequest ? fieldMapSelected : undefined" @view="switchSpectatorView" @select="selectTile" @animating="boardAnimating = $event" @settled="game.finishMovement">
@@ -984,7 +990,7 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
                             <p v-else class="muted">正在恢复选择内容…</p>
                           </template>
                           <template v-else-if="game.room.phase === 'buy' || game.room.phase === 'upgrade'">
-                            <div class="landing-info"><PropertyArt v-if="pendingTile" class="decision-property-art" :level="pendingTile.level" :series="pendingTile.buildingSeries" /><div><strong>{{ pendingTile?.name }}</strong><small>{{ game.room.phase === 'buy' ? '这块地还没有主人' : `你的地产 · 当前 ${pendingTile?.level} 级` }}</small></div></div>
+                            <div class="landing-info"><PropertyArt v-if="pendingTile" class="decision-property-art" :tile="pendingTile" :owner-color="game.room.players.find(player => player.id === pendingTile?.ownerId)?.color" :level="pendingTile.level" :series="pendingTile.buildingSeries" /><div><strong>{{ pendingTile?.name }}</strong><small>{{ game.room.phase === 'buy' ? '这块地还没有主人' : `你的地产 · 当前 ${pendingTile?.level} 级` }}</small></div></div>
                             <p class="decision-price">¥{{ game.room.pending?.amount.toLocaleString() }} <small>{{ game.room.phase === 'buy' ? '购入价格' : '升级费用' }}</small></p>
                             <dl v-if="pendingTile && game.me" class="decision-outcome"><div><dt>{{ game.room.phase === 'buy' ? '购买后剩余现金' : '升级后剩余现金' }}</dt><dd>{{ game.me.cash >= (game.room.pending?.amount ?? 0) ? `¥${(game.me.cash - (game.room.pending?.amount ?? 0)).toLocaleString()}` : '现金不足' }}</dd></div><div><dt>{{ game.room.phase === 'buy' ? '买入后租金' : '升级后租金' }}</dt><dd>¥{{ landingRentFor(game.room.phase === 'buy' ? { ...pendingTile, ownerId: game.me.id } : { ...pendingTile, level: pendingTile.level + 1 }, game.room).toLocaleString() }}</dd></div></dl>
                             <PropertyEffects v-if="town && pendingTile" :tile="pendingTile" :economy="game.room.economy" />
@@ -1073,7 +1079,7 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
       <p v-else class="defense-amount">待支付 ¥{{ payment.amount.toLocaleString() }} → <PlayerText :text="creditorName" /></p>
       <template v-if="soulRingAvailable"><p class="notice">十万年魂环：剩余 {{ game.privateData?.soulRingRemaining }} 次免租，剩余 {{ game.privateData?.soulRingTurns }} 个本人回合。可以免除本笔最终租金，也可以保留次数。</p><button class="button primary full" :disabled="!canPlay" @click="game.act({ type: 'paymentDefense', ...(payment.id ? { decisionId: payment.id } : {}), useSoulRing: true })">使用十万年魂环，免除本笔租金</button></template>
       <label v-if="!town || defenseCards.length" class="field">选择防御卡<ThemedSelect v-model="selectedDefense" label="选择防御卡" :options="defenseOptions" /></label>
-      <ContentCard v-if="defenseCards.find(card => card.id === selectedDefense)" :content="defenseCards.find(card => card.id === selectedDefense)!" />
+      <ChoiceCard :content="defenseCards.find(card => card.id === selectedDefense)" />
       <p v-if="town && !defenseCards.length" class="muted">手牌中没有可用于本笔费用的防御卡。</p>
       <p v-else class="muted">本笔至多使用一张防御卡，不占主动次数。</p>
       <button class="button primary full" :disabled="!canPlay" @click="game.act({ type: 'paymentDefense', ...(payment.id ? { decisionId: payment.id } : {}), ...(selectedDefense ? { cardId: selectedDefense } : {}) })">{{ selectedDefense ? '确认使用防御卡' : noDefense ? '选择支付方式' : '不使用道具，继续付款' }}</button>
@@ -1081,12 +1087,12 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
     <Modal panel-class="modern-modal game-tools-modal" v-if="isGameSession && modal === 'tools'" title="小镇工具箱" @close="modal = null">
       <div class="game-tools-grid">
         <button v-if="game.me && !spectator" class="game-tool peach" @click="modal = 'avatar'"><span class="game-tool-icon" aria-hidden="true"><CharacterPawn :avatar-id="game.me.avatarId" :color="game.me.color" /></span><span>选择角色</span></button>
-        <button v-if="game.me && !spectator" class="game-tool mint" :disabled="!canRename" @click="openRename"><span class="game-tool-icon" aria-hidden="true">✏️</span><span>修改昵称</span></button>
-        <button class="game-tool mint" @click="modal = 'rules'"><span class="game-tool-icon" aria-hidden="true">📖</span><span>玩法说明</span></button>
-        <button class="game-tool sky" @click="modal = null; spectator ? switchSpectatorView('landscape') : fullscreen()"><span class="game-tool-icon" aria-hidden="true">⛶</span><span>{{ spectator ? '横屏模式' : '全屏模式' }}</span></button>
-        <button v-if="game.me && !spectator" class="game-tool lavender" @click="modal = 'save'"><span class="game-tool-icon" aria-hidden="true">💾</span><span>游戏存档</span></button>
-        <button class="game-tool peach" @click="inviteFriends"><span class="game-tool-icon" aria-hidden="true">💌</span><span>邀请朋友</span></button>
-        <button class="game-tool mint" @click="modal = null; game.copy(`${origin}/watch/${code}`)"><span class="game-tool-icon" aria-hidden="true">🔗</span><span>复制观战链接</span></button>
+        <button v-if="game.me && !spectator" class="game-tool mint" :disabled="!canRename" @click="openRename"><span class="game-tool-icon" aria-hidden="true"><BrickIcon v-if="town" name="pencil" /><template v-else>✏️</template></span><span>修改昵称</span></button>
+        <button class="game-tool mint" @click="modal = 'rules'"><span class="game-tool-icon" aria-hidden="true"><BrickIcon v-if="town" name="book" /><template v-else>📖</template></span><span>玩法说明</span></button>
+        <button class="game-tool sky" @click="modal = null; spectator ? switchSpectatorView('landscape') : fullscreen()"><span class="game-tool-icon" aria-hidden="true"><BrickIcon v-if="town" name="expand" /><template v-else>⛶</template></span><span>{{ spectator ? '横屏模式' : '全屏模式' }}</span></button>
+        <button v-if="game.me && !spectator" class="game-tool lavender" @click="modal = 'save'"><span class="game-tool-icon" aria-hidden="true"><BrickIcon v-if="town" name="save" /><template v-else>💾</template></span><span>游戏存档</span></button>
+        <button class="game-tool peach" @click="inviteFriends"><span class="game-tool-icon" aria-hidden="true"><BrickIcon v-if="town" name="mail" /><template v-else>💌</template></span><span>邀请朋友</span></button>
+        <button class="game-tool mint" @click="modal = null; game.copy(`${origin}/watch/${code}`)"><span class="game-tool-icon" aria-hidden="true"><BrickIcon v-if="town" name="link" /><template v-else>🔗</template></span><span>复制观战链接</span></button>
       </div>
       <div v-if="town" class="town-guide">
         <strong>立体棋盘操作</strong>
@@ -1128,7 +1134,7 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
     <Modal :anchor="tilePoint" :mount-to="townStage" :panel-class="town ? 'modern-modal tile-detail-modal town-detail' : 'modern-modal tile-detail-modal'" v-if="liveSelectedTile && game.room" :title="`${liveSelectedTile.name}${hasPropertyEffects(liveSelectedTile, game.room.constructionEffects) ? ' ✦' : ''}`" @close="selectedTile = null">
       <div class="tile-detail tile-detail-card">
         <div class="tile-detail-hero" :class="`district-${liveSelectedTile.district}`">
-          <PropertyArt v-if="liveSelectedTile.type === 'property'" class="tile-detail-art" :level="liveSelectedTile.level" :series="liveSelectedTile.buildingSeries" :mortgaged="liveSelectedTile.mortgaged" />
+          <PropertyArt v-if="town || liveSelectedTile.type === 'property'" class="tile-detail-art" :tile="liveSelectedTile" :owner-color="selectedTileOwner?.color" :level="liveSelectedTile.level" :series="liveSelectedTile.buildingSeries" :mortgaged="liveSelectedTile.mortgaged" />
           <div v-else class="tile-detail-art" aria-hidden="true">
             <img :src="liveSelectedTile.type === 'activity' && liveSelectedTile.activityKind ? activityArt(`${liveSelectedTile.activityKind}-tile`) : imageUrl(`/images/tiles/${liveSelectedTile.type}.png`)" alt="" />
           </div>

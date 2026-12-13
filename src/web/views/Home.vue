@@ -8,6 +8,7 @@ import { selectArchiveCode } from '../archive';
 import Modal from '../components/Modal.vue';
 import AudioSettings from '../components/AudioSettings.vue';
 import Archives from './Archives.vue';
+import BrickWordmark from '../components/BrickWordmark.vue';
 import TownWelcome from '../components/TownWelcome.vue';
 import { useBoardView } from '../town/preference';
 import { holidayPreview, holidayTheme } from '../holiday-theme';
@@ -71,7 +72,7 @@ async function submit(): Promise<void> {
       </button>
     </header>
     <main class="home-menu">
-      <h1 class="home-title"><img :src="holidayTheme?.title || imageUrl('/images/home-title.png')" :alt="holidayTheme ? `大富翁-奇迹大陆 · ${holidayTheme.caption}` : '大富翁-奇迹大陆'" :width="holidayTheme ? 1536 : 1774" :height="holidayTheme ? 1024 : 887" fetchpriority="high" /></h1>
+      <h1 class="home-title"><BrickWordmark v-if="town && !holidayTheme" /><img v-else :src="holidayTheme?.title || imageUrl('/images/home-title.png')" :alt="holidayTheme ? `大富翁-奇迹大陆 · ${holidayTheme.caption}` : '大富翁-奇迹大陆'" :width="holidayTheme ? 1536 : 1774" :height="holidayTheme ? 1024 : 887" fetchpriority="high" /></h1>
       <nav class="home-actions" aria-label="游戏入口">
         <button class="home-action home-create" @click="openEntry('create')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><g fill="currentColor" stroke="none"><circle cx="8" cy="8" r="1.4"/><circle cx="16" cy="8" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="8" cy="16" r="1.4"/><circle cx="16" cy="16" r="1.4"/></g></svg>

@@ -13,39 +13,43 @@ float seed(vec2 p) {
   return fract((v.x + v.y) * v.z);
 }
 
-float swell(vec2 p) {
-  vec2 a = floor(p), b = fract(p);
-  b = b * b * (3. - 2. * b);
-  return mix(mix(seed(a), seed(a + vec2(1,0)), b.x),
-             mix(seed(a + vec2(0,1)), seed(a + vec2(1)), b.x), b.y);
-}
-
-// 海面按离岸距离由浅绿过渡到青蓝，经过码头和岸边时形成白色浪线。
+// 水纹随光移动，拼缝与圆形扣点始终固定在海面坐标里。远景逐渐收掉小于像素的细节。
 vec3 seacolor(vec2 p) {
-  float t = tide;
   vec2 d = abs(p) - extent + .5;
   float street = abs(length(max(d, 0.)) + min(max(d.x,d.y),0.)) - .48;
   float beach = length(p) - min(extent.x, extent.y) + 1.66;
   float coast = island > 0. ? length(p) - island : min(street, beach);
-  float wave = swell(p * 2.5 + vec2(-t * .17,t * .14));
-  float current = swell(p * .6 + vec2(t * .08,0.));
-  float depth = smoothstep(.0, 2.9, coast + .7 * current + .16 * wave);
-  vec3 col = mix(vec3(.065,.805,.714), vec3(.014,.335,.56), depth);
-  col *= .90 + current * .14 + wave * .12;
-  float shore = coast + wave * .081 + sin(4.0*p.y - 1.6*t) * .018;
-  float band = abs(shore - .118 - sin(t * 1.6 + 3.4 * wave) * .04);
-  col = mix(col, vec3(.69,.985,.91), .72 * (1. - smoothstep(.01,.052,band)) * (.35 + wave));
-  col *= .82 + .18 * smoothstep(.0,.14,coast);
+  vec2 g = p / .342;
+  vec2 cell = floor(g);
+  float salt = seed(cell);
+  float row = mod(cell.y, 2.);
+  vec2 tile = vec2((g.x + row) * .5, g.y);
+  float glaze = seed(floor(tile));
+  float phase = dot(cell, vec2(.47,.8)) - tide * 1.57 + glaze * 1.2;
+  float swell = .5 + .5 * sin(phase);
+  float depth = smoothstep(.0, 3.2, coast + .43 * glaze + .17 * swell);
+  vec3 col = mix(vec3(.024,.798,.732), vec3(.008,.304,.62), depth);
+  col *= .87 + glaze * .14 + swell * .1;
 
-  // 分布不均匀的短波和闪光点，不使用屏幕空间噪声。
-  vec2 flow = p * vec2(1.25,3.6) + vec2(.17*t, .12*sin(p.x*3. + t));
-  float salt = seed(floor(flow));
-  vec2 q = fract(flow) - .5;
-  q.x += .26 * sin(salt * 31. + t * .82);
-  q.y += .25 * sin(salt * 73.);
-  float glint = 1. - smoothstep(.0,.06,abs(q.y) + q.x * q.x * 1.9);
-  float glow = smoothstep(.32,1.,sin(3. * t + salt * 150.));
-  col += vec3(.5,.57,.42) * glint * (glow + .2) * smoothstep(.21,.68,salt);
+  vec2 q = fract(g) - .5;
+  float aa = max(.007, max(fwidth(g.x), fwidth(g.y)));
+  float detail = 1. - smoothstep(.065, .46, aa);
+  vec2 edge = (.5 - abs(fract(tile) - .5)) * vec2(2., 1.);
+  float seam = 1. - smoothstep(.0, .021 + aa, min(edge.x, edge.y));
+  col *= 1. - .2 * seam * detail;
+  // 浅滩多用透亮圆扣，深水交错铺设光面砖。明边和暗边与岛上的阳光同向。
+  float peg = step(.61, glaze) * detail;
+  float cap = 1. - smoothstep(.232 - aa, .232 + aa, length(q));
+  float foot = 1. - smoothstep(.235 - aa, .27 + aa, length(q - vec2(.035,-.04)));
+  col *= 1. + peg * (.31 * cap - .245 * foot);
+  float rim = 1. - smoothstep(0., .039 + aa, abs(length(q) - .226));
+  col += vec3(.12,.24,.28) * rim * clamp(q.y - q.x, .0, .3) * peg;
+  // 成段的白色小砖在岸线和浪脊依次亮起。
+  float foam = (1. - smoothstep(.09,.39,abs(coast - .12))) * smoothstep(.3,.96,swell);
+  float flare = smoothstep(.78,1.,salt) * smoothstep(.79,1.,swell);
+  vec2 wave = abs(q) - vec2(.363,.094);
+  float chip = 1. - smoothstep(-.02, .019 + aa, max(wave.x,wave.y));
+  col = mix(col, vec3(.73,1.,1.), min(1., foam + flare * .79) * chip * detail);
   return col;
 }
 `;

@@ -16,7 +16,7 @@ const payment = computed(() => game.room?.pending?.type === 'rent' || game.room?
   <div v-if="!owned.length" class="asset-empty">暂无地产，停在无主地块时可购买。</div>
   <div v-if="game.room" class="asset-portfolio">
     <article v-for="tile in owned" :key="tile.id" class="portfolio-card">
-      <div class="portfolio-heading"><PropertyArt :level="tile.level" :series="tile.buildingSeries" :mortgaged="tile.mortgaged" /><div><strong>{{ tile.name }}{{ hasPropertyEffects(tile, game.room.constructionEffects) ? ' ✦' : '' }}</strong><small>{{ tile.id }} 号地块</small></div><span class="portfolio-status" :class="{ mortgaged: tile.mortgaged }">{{ tile.mortgaged ? '已抵押' : '持有中' }}</span></div>
+      <div class="portfolio-heading"><PropertyArt :tile="tile" :owner-color="game.me?.color" :level="tile.level" :series="tile.buildingSeries" :mortgaged="tile.mortgaged" /><div><strong>{{ tile.name }}{{ hasPropertyEffects(tile, game.room.constructionEffects) ? ' ✦' : '' }}</strong><small>{{ tile.id }} 号地块</small></div><span class="portfolio-status" :class="{ mortgaged: tile.mortgaged }">{{ tile.mortgaged ? '已抵押' : '持有中' }}</span></div>
       <PropertyMetrics :tile="tile" :room="game.room" />
       <PropertyEffects :tile="tile" :economy="game.room?.economy" />
       <div class="portfolio-actions">

@@ -1,4 +1,4 @@
-import { Euler, Vector3, type MeshLambertMaterial } from 'three';
+import { Euler, Vector3, type Material } from 'three';
 import type { BoardEffectTile } from '../../shared/types';
 import type { CashChange, TownAction } from '../composables/useGameEffects';
 import { arcHeight, type Ground } from './camera';
@@ -34,7 +34,7 @@ function ease(t: number): number { return t * t * (3 - 2 * t); }
 function at(p: Ground, height: number) { return new Vector3(p.x, height, p.z); }
 
 /** 输入共用模型和材质，返回绑定棋子、建筑及地块的演出层。全部位置均为世界坐标。 */
-export function createEffects(shapes: ReturnType<typeof primitives>, material: MeshLambertMaterial) {
+export function createEffects(shapes: ReturnType<typeof primitives>, material: Material) {
   const batch = particles(shapes, material);
   const { add, beam, light } = batch;
   const start = new Vector3(), end = new Vector3(), tip = new Vector3(), tail = new Vector3();
@@ -52,7 +52,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
     light.intensity = power;
   }
 
-  /** 输入中心点、颜色、直径与倾角，在实际深度绘制一圈流光。 */
+  /** 输入中心点、颜色、直径与倾角，沿实际深度绘制一圈发光短砖，无返回值。 */
   function ring(p: Vector3, color: number, size: number, tilt = 0, width = .28): void {
     add('band', color, p.x, p.y, p.z, size, size, width * size, Math.PI / 2 + tilt);
   }
@@ -64,22 +64,28 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       const u = phase(t - i * .023);
       tip.lerpVectors(a, b, u);
       tip.y += 4 * u * (1 - u) * lift;
-      if (i < 8) beam(tail, tip, i % 2 ? pearl : color, (.057 - i * .006) * phase(1 - t, 0, .1));
+      if (i < 8 && u > 0) {
+        const w = (.089 - i * .009) * phase(1 - t, 0, .1);
+        beam(tail, tip, color, w * .42);
+        add('peg', i % 2 ? pearl : color, tip.x, tip.y, tip.z, w, w * .83, w, u * 7, u * 12, .31);
+      }
       tail.copy(tip);
     }
     return tip;
   }
 
-  /** 输入冲击点、色调、时间与强度，抛出有纵深的碎屑，碎屑落回格面后消失。 */
+  /** 输入冲击点、颜色、时间和力度，抛出翻滚的单粒砖与短亮片，落地小跳后收回，无返回值。 */
   function burst(p: Vector3, color: number, t: number, power = 1): void {
     if (t <= 0 || t >= 1) return;
     const fade = 1 - t;
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 12; i++) {
       const a = i * 2.4, d = (.09 + (1 - fade * fade) * (.32 + i % 5 * .114)) * power;
-      const h = p.y * (1 - t * t) + t * fade * (1.5 + i % 4 * .6) * power;
-      const w = (.064 + i % 3 * .032) * fade * power;
-      add(i % 3 ? 'leaf' : 'spark', i % 3 ? color : pearl, p.x + Math.cos(a) * d, h, p.z + Math.sin(a) * d,
-        w, w * 1.62, w, a + t * 7, 0, a + t * 9);
+      const at = .7 + (i % 3) * .055, flight = phase(t / at), bounce = phase(t, at, 1);
+      const h = p.y * (1 - flight * flight) + (flight * (1 - flight) * (1.5 + i % 4 * .53)
+        + bounce * (1 - bounce) * .48) * power;
+      const w = (.072 + i % 3 * .023) * (1 - bounce ** 2) * power;
+      add(i % 3 ? 'peg' : 'spark', i % 3 ? color : pearl, p.x + Math.cos(a) * d, h + w * .46, p.z + Math.sin(a) * d,
+        w, w * (i % 3 ? .76 : 1.68), w, a + flight * 7, t * 5, a + t * 9);
     }
     shine(p, color, fade ** 3 * power * 1.4);
   }
@@ -92,25 +98,39 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
     ring(start.set(p.x, .019, p.z), tint, scale * 1.58, 0, .39 * (1 - t));
   }
 
-  /** 输入目标、半径与能量，围绕实体展开半透明护罩和交叉光带。 */
+  /** 输入目标、高度、宽度、时间和颜色，用透明护板与依次扣合的角砖护住实体，无返回值。 */
   function dome(p: Ground, h: number, size: number, t: number, shade = sky): void {
     const k = ease(phase(t, .08, .44)) * (1 - ease(phase(t, .75, .98)));
     const d = size * k;
-    add('shell', shade, p.x, h * .39, p.z, d, (h * 1.4 + .26) * k, d);
-    ring(start.set(p.x, h * .44, p.z), shade, d * 1.14, .59, .21);
-    ring(start, pearl, d * 1.14, -.59, .19);
-    for (let i = 0; i < 6; i++) {
-      const a = tau * (i / 6 + t);
-      add('spark', i % 2 ? pearl : shade, p.x + Math.cos(a) * d * .5, h * (.5 + .3 * Math.sin(a)), p.z + Math.sin(a) * d * .5, .07 * k, .17 * k, .07 * k);
+    if (k <= 0) return;
+    const top = (h + .21) * k;
+    add('shell', shade, p.x, top / 2, p.z, d, top, d);
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2, dx = Math.sin(a), dz = Math.cos(a);
+      const joint = ease(phase(t - i * .037, .14, .42));
+      const edge = d * (.458 + .24 * (1 - joint));
+      const x = p.x + dx * edge, z = p.z + dz * edge;
+      const y = top * (.22 + .78 * joint);
+      // 长边由三块双粒砖拼成，凸点在任意尺寸的护盾上都保持圆形。
+      for (let j = -1; j <= 1; j++) {
+        add('brick', shade, x + dz * j * d * .263, y, z - dx * j * d * .263, d * .262, .089 * k, d * .131, 0, a);
+      }
+      const tx = x + dz * d * .414, tz = z - dx * d * .414;
+      add('thread', pearl, tx, y / 2, tz, .034 * k, y, .034 * k);
+      add('peg', blue, tx, y, tz, d * .119, .115 * k, d * .119);
     }
-    shine(start, shade, .29 * k);
+    shine(start.set(p.x, top * .5, p.z), shade, .29 * k);
   }
 
   /** 输入位置、大小和倾角，绘制有包边的实体卡背，不透露手牌或候选内容。 */
   function card(p: Vector3, scale: number, tilt: number, yaw: number): void {
     add('soft', gold, p.x, p.y, p.z, .35 * scale, .488 * scale, .043 * scale, -.32, yaw, tilt);
     add('soft', indigo, p.x, p.y, p.z, .303 * scale, .443 * scale, .052 * scale, -.32, yaw, tilt);
-    add('leaf', pearl, p.x, p.y, p.z, .177 * scale, .257 * scale, .103 * scale, -.32, yaw, tilt);
+    // 四颗装饰扣贯穿卡背，倾斜或翻面时都保持贴合，且不泄露私人牌面。
+    for (const x of [-1, 1]) for (const y of [-1, 1]) {
+      const badge = tail.set(x * .057, y * .057, 0).multiplyScalar(scale).applyEuler(rotation.set(-.32, yaw, tilt)).add(p);
+      add('stud', pearl, badge.x, badge.y, badge.z, .086 * scale, .102 * scale, .086 * scale, Math.PI / 2 - .32, yaw);
+    }
   }
 
   /** 输入落点、大小与转角，在转动的硬币两面绘制同心压纹。 */
@@ -124,14 +144,14 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
   /** 输入传送点、能量和旋转相位，在地块上张开有内外圈的空间入口。 */
   function gate(p: Ground, k: number, t: number, color = violet): void {
     const r = .88 * k;
-    add('round', 0x301959, p.x, .046, p.z, r, .084 * k, r);
+    add('soft', 0x301959, p.x, .046, p.z, r * .82, .079 * k, r * .82, 0, t * 2);
     ring(start.set(p.x, .062, p.z), color, 1.16 * r, 0, .58);
     ring(start.set(p.x, .081, p.z), sky, .91 * r, 0, .29);
     for (let i = 0; i < 10; i++) {
       const a = i * .628 + t * 12;
       const y = ((i / 10 + t * 2) % 1) * k;
-      add('spark', i % 2 ? sky : color, p.x + Math.sin(a) * r * .48, y, p.z + Math.cos(a) * r * .48,
-        .063 * k, .21 * k, .047 * k, .49, a, 0);
+      add(i % 2 ? 'spark' : 'peg', i % 2 ? sky : color, p.x + Math.sin(a) * r * .48, y, p.z + Math.cos(a) * r * .48,
+        .112 * k, (i % 2 ? .2 : .119) * k, .093 * k, .49, a, 0);
     }
   }
 
@@ -145,10 +165,18 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
     const h = y + 2.67 * (1 - u * u);
     if (action.effect.kind === 'meteor') {
       const px = x + (1 - u) * 1.26, py = h + .21 * k;
-      add('cone', fire, px + .19, py + .5, z, .51 * k, 1.5 * k, .49 * k, 0, 0, -.32);
-      add('cone', gold, px + .1, py + .38, z + .08, .34 * k, k, .37 * k, 0, 0, -.29);
-      add('leaf', 0x743a36, px, py, z, .64 * k, .64 * k, .64 * k, 8 * t, 5 * t);
-      add('shell', fire, px, py, z, .81 * k);
+      // 尾焰沿入射方向分成炽热的砖芯和向外翻出的火星，撞地后从尾端逐块熄灭。
+      for (let i = 0; i < 5; i++) {
+        const u = phase(1 - t, .38 + i * .026, .45 + i * .022);
+        const w = (.443 - .068 * i) * u * k;
+        const rise = (.27 + i * .205) * k;
+        add('peg', i % 2 ? gold : fire, px + .36 * rise, py + rise, z, w, .258 * u * k, w, 0, i * 1.52, -.33);
+        const a = i * 2.4 + t * 14;
+        add('spark', i % 2 ? fire : pearl, px + .36 * rise + Math.cos(a) * k * .27, py + rise,
+          z + Math.sin(a) * k * .27, .09 * u * k, .234 * u * k, .09 * u * k, .21, a, -.33);
+      }
+      add('plate', 0x783b32, px, py, z, .591 * k, .478 * k, .591 * k, 8 * t, 5 * t);
+      add('shell', fire, px, py, z, .76 * k, .76 * k, .76 * k, 8 * t, 5 * t);
       shine(start.set(px, py, z), fire, .83 * k);
     } else if (scene === 'punch' || action.skin.includes('palm')) {
       add('soft', fire, x, h + .41 * k, z, .83 * k, .58 * k, .61 * k);
@@ -190,8 +218,8 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       const height = roof.y * (.73 + i % 3 * .12) * (1 - flight ** 2)
         + size * (flight * (1 - flight) * ((wind ? 3.8 : 1.38) + i % 4 * .38) + .57 * bounce * (1 - bounce)) + .04 * w;
       const timber = i % 3 === 0;
-      add('soft', timber ? 0x985038 : i % 2 ? color : 0xffe5b2, roof.x + Math.sin(a) * r, height, roof.z + Math.cos(a) * r,
-        (timber ? .27 : .17) * w, .074 * w, (timber ? .073 : .14) * w, a + u * 9, u * 6, a + u * 4);
+      add(timber ? 'brick' : 'peg', timber ? 0x985038 : i % 2 ? color : 0xffe5b2, roof.x + Math.sin(a) * r, height, roof.z + Math.cos(a) * r,
+        (timber ? .295 : .178) * w, .121 * w, (timber ? .136 : .17) * w, a + u * 9, u * 6, a + u * 4);
     }
   }
 
@@ -207,7 +235,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       const dx = (i % 2 ? 1 : -1) * .056 * s;
       beam(start.set(post - dx, height * i / 7, back), end.set(post + dx, height * (i + 1) / 7, back), 0xf69322, .029 * s);
     }
-    add('soft', gold, post, height, back, .193 * s, .184 * s, .159 * s);
+    add('peg', gold, post, height, back, .193 * s, .184 * s, .159 * s);
     add('box', ink, post, height, back + .081 * s, .133 * s, .11 * s, .018 * s);
     const reach = ease(phase(t, .14, .22)) * (1 - ease(phase(t, .87, .95)));
     if (!reach) return;
@@ -216,11 +244,11 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
     add('soft', ink, tipX, height, tipZ, .184 * s, .086 * s, .112 * s);
     const lower = ease(phase(t, .21, .3)) * (1 - ease(phase(t, .84, .91)));
     const hook = height - (height - roof - .156 * s) * lower;
-    add('soft', gold, tipX, hook, tipZ, .246 * lower * s, .119 * s, .148 * s);
+    add('brick', gold, tipX, hook, tipZ, .246 * lower * s, .119 * s, .148 * s);
     for (const side of [-1, 1]) {
       const px = tipX + side * .058 * s;
       beam(start.set(px, height, tipZ), end.set(px, hook, tipZ), ink, .023 * s);
-      beam(start.set(px, hook, tipZ), end.set(tipX + .31 * side * s * lower, hook - .424 * s * lower, tipZ - .05 * s * lower), ink, .029 * s * lower);
+      beam(start.set(px, hook, tipZ), end.set(tipX + .31 * side * s * lower, hook - .424 * s * lower, tipZ), ink, .029 * s * lower);
     }
   }
 
@@ -234,6 +262,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
     const strike = phase(t, .445, .9), grow = phase(t, .5, .87);
     const wave = Math.sin(strike * 13) * (1 - strike) ** 2;
     const damage = after.level < before.level, build = after.level > before.level;
+    const classic = !site.tile.buildingSeries || site.tile.buildingSeries === 'classic';
     const protectedLot = shieldHeld(kind, before, after);
     const wind = scene !== 'heaven' && (kind === 'tornado' || mechanism === 'global_demolition');
     const frozen = mechanism === 'absoluteZero' || !!after.zeroCasterId && !before.zeroCasterId;
@@ -257,7 +286,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       const k = Math.sin(phase(t, .12, .91) * Math.PI);
       for (let i = 0; i < 26; i++) {
         const u = (i / 26 + t * 2) % 1, a = u * 17 + t * 13, r = (.36 + u * .56) * k;
-        add(i % 4 ? 'round' : 'leaf', i % 4 ? 0xe2ffff : 0x54b395,
+        add(i % 4 ? 'soft' : 'brick', i % 4 ? 0xe2ffff : 0x54b395,
           x + Math.sin(a) * r, u * 1.78, z + Math.cos(a) * r, .46 * k, .072 * k, .083 * k, 0, a, .14);
       }
       if (!protectedLot) pose.turn = .31 * k * Math.sin(t * 34);
@@ -269,7 +298,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
         // 黑洞只卷走附加物。房屋、地基与产权始终保持原样。
         pose.iconSize = 1 - vanish;
         pose.iconLift = vanish * top;
-        add('round', 0x22123e, x, top + .32, z, .63 * k);
+        add('plate', 0x24123f, x, top + .32, z, .548 * k, .439 * k, .548 * k, t * 5, t * 7, .51);
         ring(start.set(x, top + .32, z), violet, 1.15 * k, -.35, .59);
         ring(start, pink, .89 * k, -.2);
         for (let i = 0; i < 11; i++) {
@@ -292,8 +321,11 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       if (after.portalTileId != null) gate(site.pose, k, t);
       else for (let i = 0; i < 8; i++) {
         const a = i * tau / 8, h = (.57 + (i % 3) * .32) * k;
-        add('cone', frozen ? (i % 2 ? sky : 0xc2fbff) : (i % 2 ? 0xc72a54 : indigo),
-          x + Math.cos(a) * .4, h * .44, z + Math.sin(a) * .4, .212 * k, h, .212 * k, .21, -a, -.19);
+        for (let j = 0; j < 3; j++) {
+          const w = k * (.202 - j * .039), r = .4 + j * .042;
+          add(j === 2 ? 'peg' : 'soft', frozen ? (j === 1 ? sky : 0xc2fbff) : (j === 1 ? indigo : 0xc72a54),
+            x + Math.cos(a) * r, h * (j + .5) / 3, z + Math.sin(a) * r, w, h / 3, w, 0, -a);
+        }
       }
       pose.iconSize = ease(grow);
     } else if (protectedLot || kind === 'shield' || kind === 'stoneGuard' || after.demolitionShield && !before.demolitionShield) {
@@ -304,7 +336,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
         // 护盾承接撞击，余火向外反弹，房屋不参与坍塌或地基下沉。
         const u = phase(t, .445, .77);
         const rebound = trail(roof, at({ x: x + .84, z: z - .91 }, top + .32), u, fire, .65);
-        add('leaf', gold, rebound.x, rebound.y, rebound.z, (1 - u) * .24 * Math.sin(Math.PI * u));
+        add('peg', gold, rebound.x, rebound.y, rebound.z, (1 - u) * .24 * Math.sin(Math.PI * u));
         burst(roof, sky, strike);
       } else pose.iconSize = ease(grow);
       if (scene === 'gates') {
@@ -325,13 +357,14 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       }
     } else if (kind === 'concert' || kind === 'concertRent') {
       const beat = Math.sin(t * Math.PI * 10);
-      pose.stretch = 1 + .095 * beat * Math.sin(t * Math.PI);
+      pose.turn = .116 * beat * Math.sin(t * Math.PI);
+      pose.sink = -.054 * Math.max(0, beat) * Math.sin(t * Math.PI);
       for (let i = 0; i < 6; i++) {
         const u = (t * 1.6 + i / 6) % 1, a = i * 2.4 + t * 3;
         const k = Math.sin(u * Math.PI) * Math.sin(t * Math.PI);
         const x1 = x + Math.cos(a) * .52, z1 = z + Math.sin(a) * .52, y1 = .26 + u * 1.18;
         const c = [pink, sky, gold][i % 3];
-        add('round', c, x1, y1, z1, .17 * k, .113 * k, .12 * k);
+        add('peg', c, x1, y1, z1, .14 * k, .113 * k, .12 * k);
         add('box', c, x1 + .06 * k, y1 + .14 * k, z1, .04 * k, .28 * k, .05 * k);
         add('soft', c, x1 + .11 * k, y1 + .26 * k, z1, .14 * k, .069 * k, .061 * k, 0, 0, -.27);
       }
@@ -355,7 +388,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
         const u = phase(t, .5, .91), size = 1 - u ** 3;
         for (const side of [-1, 1]) {
           const dx = roof.x + side * (.16 + u * .41), y = .19 * (1 - u) + 1.87 * u * (1 - u);
-          add('soft', gold, dx, y, roof.z, .32 * size, .13 * size, .05 * size, u * 4, 0, side * u * 5);
+          add('brick', gold, dx, y, roof.z, .32 * size, .13 * size, .126 * size, u * 4, 0, side * u * 5);
           add('box', ink, dx, y, roof.z, .08 * size, .13 * size, .056 * size, u * 4, 0, side * u * 5 - .38);
         }
       }
@@ -364,28 +397,37 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       if (kind === 'meteor' || damage && !wind) impact(action, roof, t);
       if (barrier && !changed && kind === 'barrier') {
         const y = .19 + (1 - phase(t, .18, .5) ** 2) * 1.92;
-        add('soft', gold, roof.x, y, roof.z, .66, .13, .05);
-        for (const i of [-1, 0, 1]) add('box', ink, roof.x + i * .18, y, roof.z, .08, .13, .055, 0, 0, -.38);
+        for (const side of [-1, 1]) add('brick', gold, roof.x + side * .165, y, roof.z, .33, .13, .126);
+        for (const i of [-1, 0, 1]) add('box', ink, roof.x + i * .18, y, roof.z, .08, .13, .134, 0, 0, -.38);
       }
       if (damage) {
-        const breakUp = phase(t, wind ? .31 : .42, .5);
-        pose.split = changed ? 0 : breakUp;
-        pose.stretch = changed ? .43 + .57 * ease(grow) : 1 - breakUp * .67;
+        const partial = classic && after.level > 0;
+        const breakUp = phase(t, wind ? .31 : .41, .5);
+        if (!changed && breakUp) pose.split = {
+          from: partial ? after.level * storey : 0, to: partial ? before.level * storey : Infinity, progress: breakUp,
+        };
+        if (partial) {
+          // 降层时仅拆走中间的砖。切换模型的那一帧补回楼层差，原来的屋顶随后自由落下、扣紧。
+          const fall = phase(t, .5, .69), click = phase(t, .69, .81);
+          const gap = changed ? (before.level - after.level) * storey : 0;
+          const lift = (gap + .1 * ease(breakUp)) * (1 - fall ** 2) + .184 * click * (1 - click);
+          pose.build = { levels: site.tile.level, built: site.tile.level, lift };
+        } else if (changed) pose.assemble = grow;
         debris(roof, site, phase(t, .45, .97), wind);
-      } else pose.stretch = 1 - wave * .18;
+      }
       pose.sink = -.115 * wave;
       pose.shake = wave * .077;
       burst(roof, barrier ? gold : fire, strike, damage ? .72 : 1.08);
     } else if (build || before.ownerId !== after.ownerId) {
       const raise = ease(phase(t, .28, .51)) * (1 - ease(phase(t, .68, .86)));
-      if (build && site.tile.level && (!site.tile.buildingSeries || site.tile.buildingSeries === 'classic')) {
+      if (build && site.tile.level && classic) {
         const built = before.level + (after.level - before.level) * ease(phase(t, .5, .78));
         pose.build = { levels: site.tile.level, built, lift: .39 * raise };
-      } else if (build && changed) pose.stretch = 1 + (grow - 1) ** 2 * (2.84 * grow - .87);
+      } else if (build && changed) pose.assemble = grow;
       const k = Math.sin(phase(t, .3, .94) * Math.PI);
       if (build && (scene === 'crane' || mechanism === 'remoteConstruction')) {
         const lift = pose.build ? pose.build.lift + (pose.build.built - pose.build.levels) * storey : 0;
-        crane(site, top * (pose.stretch ?? 1) + lift * scale, after.level, t);
+        crane(site, top + lift * scale, after.level, t);
       }
       for (const side of [-1, 1]) for (const back of [-1, 1]) {
         const h = k * (.47 + top);
@@ -402,19 +444,19 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       }
       burst(at(site.pose, top), gold, phase(t, .69, 1), .78);
     } else {
-      pose.stretch = 1 + wave * .14;
+      pose.sink = -.069 * wave;
       burst(roof, mechanism === 'senbonzakura' ? pink : tint, strike);
     }
     site.move(pose);
     ripple(center, tint, phase(t, .43, .87));
   }
 
-  /** 输入棋子、模型和冲击量，让身体受力而底座仍贴住地块，松手后恢复呼吸和眨眼。 */
+  /** 输入人偶、冲击量和情绪，驱动腰轴和双肩，保持头身比例及底座位置，无返回值。 */
   function react(pawn: Pawn, strength: number, happy = false): void {
     const { body, eyes, hand } = pawn;
     body.rotation.x = (happy ? -.19 : .39) * strength;
     body.rotation.z = .18 * strength;
-    body.scale.y *= 1 - .16 * strength;
+    pawn.left.rotation.z = (happy ? -1.15 : -.55) * strength;
     if (happy) hand.rotation.z = strength * 1.84;
     else eyes.scale.y *= 1 - Math.min(.92, Math.max(0, strength));
   }
@@ -484,7 +526,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
     } else if (kind === 'teleport') {
       gate(piece, k * size, t);
       pawn.body.rotation.y += Math.PI * 2 * ease(phase(t, .25, .93));
-      pawn.body.position.y = k * .29;
+      pawn.body.position.y += k * .29;
       burst(head, violet, progress, .61);
     } else if (guarded) {
       dome(piece, h, 1.28 * size, t, mint);
@@ -723,19 +765,23 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
         add('soft', 0xff9ed7, center.x + a * (.48 - .23 * open), .61 * size * k, center.z + b * (.48 - .23 * open),
           .46 * size * open, 1.21 * size * k, .073, 0, yaw);
       }
-      add('soft', pink, center.x, 1.28 * size * k, center.z, .99 * size, .104 * k, .109, 0, yaw);
+      add('brick', pink, center.x, 1.28 * size * k, center.z, .99 * size, .104 * k, .156, 0, yaw);
     }
     if (landing) {
       const bounce = Math.sin(t * 11) * (1 - t) ** 2;
-      pawn.body.scale.y *= 1 - .21 * bounce;
+      // 落地时棋托扣合，整块地板随重量短促下压。地标、箱盖及同格人偶沿用同一高度。
+      pawn.body.rotation.x += .27 * bounce;
+      pawn.hand.rotation.z += .58 * bounce;
+      pawn.left.rotation.z -= .58 * bounce;
+      const sink = -.046 * bounce;
       ripple(p, gold, t, size);
       if (journey.draw && ['chance', 'fortune'].includes(site.tile.type)) {
         const up = Math.sin(t * Math.PI);
-        site.move(site.tile.type === 'chance' ? { lift: .12 * up, turn: ease(t) * tau } : { open: up });
-        touched.set(p.tile, frameId);
+        site.move(site.tile.type === 'chance' ? { sink, lift: .12 * up, turn: ease(t) * tau } : { sink, open: up });
         const source = at(site.pose, site.height * site.pose.scale + .11);
         card(trail(source, at(p, .69 * size), t, gold), up * .78, -.24, 4 * t);
-      }
+      } else site.move({ sink });
+      touched.set(p.tile, frameId);
       return;
     }
     if (through) {
@@ -755,15 +801,15 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
           beam(start.set(px, .032, pz), end.set(px - dx * .49, .032, pz - dz * .49), pearl, .034 * strength);
         }
       } else if (vehicle === 'cloud') {
-        add('round', gold, x, elevation - .061 * s, z, s * .98, s * .24, s * .81, 0, yaw);
+        add('plate', gold, x, elevation - .061 * s, z, s * .98, s * .24, s * .81, 0, yaw);
         for (let i = 0; i < 7; i++) {
           const a = i * tau / 7, d = (.36 + .089 * Math.sin(now * .013 + 3 * i)) * s;
-          add('round', i % 2 ? pearl : 0xffdc60, x + .35 * s * Math.sin(a), elevation - .016 * s,
+          add('peg', i % 2 ? pearl : 0xffdc60, x + .35 * s * Math.sin(a), elevation - .016 * s,
             z + .33 * s * Math.cos(a), d, d * .71, d);
         }
         for (let i = 1; i <= 5; i++) {
           const d = s * (.3 - i * .042);
-          add('round', i % 2 ? gold : pearl, x - forwardX * s * (.32 + i * .14),
+          add('soft', i % 2 ? gold : pearl, x - forwardX * s * (.32 + i * .14),
             elevation + (.055 * Math.sin(i + now * .014) - .085) * s, z - forwardZ * s * (.32 + i * .14), d, d * .65, d);
         }
       } else if (vehicle === 'copter') {
@@ -775,7 +821,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       } else if (vehicle === 'car') {
         const y = elevation - .06 * s;
         const front = skin === 'card_meme_reverse_parking' ? -1 : 1;
-        add('soft', fire, x, y, z, .72 * s, .21 * s, .93 * s, 0, yaw);
+        add('plate', fire, x, y, z, .72 * s, .21 * s, .93 * s, 0, yaw);
         add('soft', 0x6dd7ea, x + forwardX * front * .35 * s, y + .16 * s, z + forwardZ * front * .35 * s,
           .61 * s, .23 * s, .08 * s, -.29 * front, yaw);
         for (const side of [-1, 1]) for (const axle of [-1, 1]) {

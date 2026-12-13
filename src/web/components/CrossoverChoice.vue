@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import type { ContentChoice, GameAction } from '../../shared/types';
 import { useGameStore } from '../stores/game';
 import ContentCard from './ContentCard.vue';
+import ChoiceCard from './ChoiceCard.vue';
 import ThemedSelect from './ThemedSelect.vue';
 import MapTileSelect from './MapTileSelect.vue';
 import MapTargetButton from './MapTargetButton.vue';
@@ -65,7 +66,7 @@ async function decide(accept: boolean): Promise<void> {
       <label class="field">第二张材料<ThemedSelect v-model="second" label="第二张材料" :options="cardOptions.filter(v => !v.value || v.value !== first)" /></label>
       <div class="choice-card-grid"><ContentCard v-for="c in choice.cards.filter(v => [first, second].includes(v.id))" :key="c.id" :content="c" compact thumbnail /></div>
     </template>
-    <template v-else-if="type === 'cross_fusion_confirm'"><ContentCard v-for="c in choice.cards" :key="c.id" :content="c" /></template>
+    <template v-else-if="type === 'cross_fusion_confirm'"><ChoiceCard v-for="c in choice.cards" :key="c.id" :content="c" /></template>
     <template v-else-if="type === 'cross_pink_materials'">
       <p class="muted">已选择 {{ selected.length }}／3 张，包含UR；手牌数量与稀有度保持不变。</p>
       <div class="choice-card-grid"><label v-for="c in choice.cards" :key="c.id" class="keep-card" :class="{ selected: selected.includes(c.id) }"><input v-model="selected" type="checkbox" :value="c.id" :disabled="!selected.includes(c.id) && selected.length >= 3" /><ContentCard :content="c" compact thumbnail /></label></div>

@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ChatReference, PublicRoomState } from '../../shared/types';
 import { CHAT_EMOJIS, type ChatEmoji } from '../chat-emojis';
 import ActionIcon from './ActionIcon.vue';
+import BrickIcon from './BrickIcon.vue';
+import { townView } from '../town/preference';
 import PanelFrame from './PanelFrame.vue';
 const props = defineProps<{ room: PublicRoomState; disabled: boolean; placeholder: string; send: (message: string, references: ChatReference[]) => Promise<boolean> }>();
+const town = inject(townView, undefined);
 const message = ref('');
 const references = ref<ChatReference[]>([]);
 const input = ref<HTMLTextAreaElement>();
@@ -134,7 +137,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', positionMenu); docu
   <form class="room-chat" @submit.prevent="submit"><PanelFrame variant="chat" /><div class="chat-heading"><h3>房间聊天</h3><small v-if="room.status !== 'lobby'">输入 @ 提及玩家或引用地块</small></div><div class="chat-composer">
     <label class="sr-only" for="room-chat-message">房间聊天，输入 @ 搜索玩家或地块</label>
     <textarea id="room-chat-message" ref="input" :value="message" maxlength="300" rows="1" :disabled="disabled || sending" :placeholder="placeholder" :aria-expanded="suggestions.length > 0" :aria-controls="suggestions.length ? 'room-chat-suggestions' : undefined" :aria-activedescendant="suggestions.length ? `chat-option-${selected}` : undefined" aria-autocomplete="list" @input="edit" @click="dismissed = false; updateCaret()" @keyup="updateCaret" @select="updateCaret" @focus="focused = true; dismissed = false; updateCaret()" @blur="focused = false" @compositionstart="composing = true" @compositionend="composing = false; updateCaret()" @keydown="keydown" />
-    <div class="chat-composer-actions"><button ref="emojiTrigger" type="button" class="button secondary chat-emoji-toggle game-action-button" :disabled="disabled || sending || composing" aria-label="选择表情" title="表情" aria-haspopup="dialog" :aria-expanded="emojiOpen" @click="toggleEmoji"><img :src="CHAT_EMOJIS[0]!.url" alt="" width="26" height="26" /><small>表情</small></button><button type="submit" class="button primary chat-send game-action-button" :disabled="disabled || sending || !message.trim()" aria-label="发送消息" title="发送消息"><ActionIcon action="send" /><small>发送</small></button></div>
+    <div class="chat-composer-actions"><button ref="emojiTrigger" type="button" class="button secondary chat-emoji-toggle game-action-button" :disabled="disabled || sending || composing" aria-label="选择表情" title="表情" aria-haspopup="dialog" :aria-expanded="emojiOpen" @click="toggleEmoji"><BrickIcon v-if="town" name="smile" /><img v-else :src="CHAT_EMOJIS[0]!.url" alt="" width="26" height="26" /><small>表情</small></button><button type="submit" class="button primary chat-send game-action-button" :disabled="disabled || sending || !message.trim()" aria-label="发送消息" title="发送消息"><BrickIcon v-if="town" name="send" /><ActionIcon v-else action="send" /><small>发送</small></button></div>
   </div></form>
   <Teleport to="body"><div ref="emojiMenu" popover="auto" class="chat-emoji-popover" role="dialog" aria-label="选择表情" :style="emojiStyle" @toggle="emojiOpen = $event.newState === 'open'"><div class="chat-emoji-grid"><button v-for="emoji in CHAT_EMOJIS" :key="emoji.code" type="button" :disabled="disabled || sending || message.length - (selectionEnd - caret) + emoji.code.length > 300" :title="emoji.name" :aria-label="`插入表情：${emoji.name}`" @click="insertEmoji(emoji)"><img :src="emoji.url" :alt="emoji.name" width="36" height="36" /><small>{{ emoji.name }}</small></button></div></div></Teleport>
   <Teleport to="body"><div v-if="suggestions.length" id="room-chat-suggestions" ref="menu" class="chat-suggestions" role="listbox" aria-label="玩家和地块联想" :style="menuStyle">

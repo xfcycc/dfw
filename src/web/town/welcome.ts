@@ -1,27 +1,30 @@
 import {
-  DirectionalLight, Fog, Group, HemisphereLight, MeshLambertMaterial, PCFSoftShadowMap,
+  DirectionalLight, Fog, Group, HemisphereLight, PCFSoftShadowMap,
   PerspectiveCamera, Scene, WebGLRenderer,
 } from 'three';
 import type { PublicPlayer } from '../../shared/types';
-import { dieModel, market, mascot, Models, primitives, release, sails, station, wheel } from './models';
+import { dieModel, islandBase, market, mascot, Models, primitives, release, sails, station, wheel } from './models';
 import { sea } from './sea';
+import { plastic } from './bricks';
+import { garden } from './garden';
 import { drawingBuffer } from './pixels';
 
 const cream = '#fff0d0', wood = '#a25533', gold = '#ffc12c', red = '#e44738', teal = '#138f95';
 const guests = [{ avatarId: 'explorer', color: red }, { avatarId: 'bunny', color: '#ad68c2' }];
 
-/** 输入热气球的主色，返回交替拼色的气囊、吊索与藤篮。 */
+/** 输入热气球的主色，返回拼色的层叠气囊、吊索和吊篮。 */
 function balloon(tint: string): Models {
   const air = new Models();
-  for (let i = 0; i < 12; i++) {
-    const a = Math.PI * i / 6;
-    const x = Math.sin(a), z = Math.cos(a);
-    air.add('round', i % 2 ? cream : tint, x * .226, 0, z * .226, .278, .907, .536, 0, a);
-    if (i % 3 === 0) air.add('drum', wood, .108 * x, -.542, .108 * z, .013, .312);
+  for (let row = 0; row < 5; row++) {
+    const w = [.326, .562, .689, .689, .531][row];
+    for (let i = -1; i <= 1; i++) {
+      air.add('soft', i === 0 ? cream : tint, w * i / 3, -.348 + .164 * row, 0, w / 3, .167, w);
+    }
   }
-  air.add('round', tint, 0, .309, 0, .49, .342);
-  air.add('taper', wood, 0, -.733, 0, .267, .157, .267, Math.PI);
-  air.add('drum', gold, 0, -.674, 0, .28, .04);
+  air.add('plate', tint, 0, .441, 0, .314, .103);
+  for (const x of [-.098, .098]) for (const z of [-.098,.098]) air.add('box', wood, x, -.542, z, .017, .312, .017);
+  air.add('soft', wood, 0, -.733, 0, .257, .157, .257);
+  air.add('plate', gold, 0, -.674, 0, .28, .057);
   return air;
 }
 
@@ -31,11 +34,14 @@ function horizon(): Models {
   for (let i = -12; i <= 12; i++) {
     const x = i * 3.7, z = -22 + 3 * Math.sin(i * 7);
     const h = 2.1 + 2.5 * Math.abs(Math.sin(i * 2.23));
-    far.add('leaf', i % 2 ? '#569fbd' : '#69b1bb', x, -.5, z, 11, h * 2, 8, 0, i);
+    for (let j = 0; j < 4; j++) {
+      far.add('soft', i % 2 ? '#569fbd' : '#69b1bb', x + j * .27, -.5 + h * (j + .5) / 4, z,
+        6.7 - j * 1.69, h / 4, 5.6 - 1.11 * j);
+    }
     if (Math.abs(i) < 2) continue;
     const dz = z * .54 + 2.332 * Math.sin(i);
-    far.add('round', '#edc588', x, -.54, dz, 6, .76, 4);
-    far.add('round', '#7ebb65', x, -.39, dz, 5.7, 1.01, 3.6);
+    far.add('soft', '#edc588', x, -.428, dz, 4.46, .649, 2.67);
+    far.add('soft', '#7ebb65', x, -.047, dz, 4.207, .246, 2.441);
     for (let j = -2; j <= 2; j++) {
       if (j === 0 || j === 2 && i % 3) far.cottage(x + j * .704, .079, dz - .17 * j, i % 2 ? 1 : 2, (i + j) % 3 ? red : teal);
       else far.pine(x + .67 * j, -.02, dz, .66 + .39 * Math.sin(i + j * 3));
@@ -44,9 +50,9 @@ function horizon(): Models {
   for (let i = -5; i <= 5; i++) {
     const x = i * 5.4 + 1, z = -9 - Math.abs(Math.cos(i * 3.45)) * 8;
     const y = 4.24 + 1.73 * Math.sin(i * 1.333);
-    for (let j = -2; j <= 2; j++) {
-      far.add('round', '#ffffff', x + j * .683, y + .24 * Math.cos(j), z, 1.94, 1.49 - Math.abs(j) * .43, 1.9);
-    }
+    far.add('cap', '#eaffff', x, y - .15, z, 4.163, .577, 1.35);
+    far.add('brick', '#ffffff', x - .591, y + .363, z, 1.945, .494, 1.047);
+    far.add('peg', '#fff8e9', x + .864, y + .302, z, .936, .384, .951);
   }
   return far;
 }
@@ -54,18 +60,22 @@ function horizon(): Models {
 /** 无入参，沿钟楼布置岛上的磨坊、栈台、铺面和灯串，前排保留棋子展示位置。 */
 function waterfront(): Models {
   const island = new Models();
-  island.add('drum', '#c88148', 0, -.439, 0, 6.3, .29);
-  island.add('drum', '#ffdc91', 0, -.303, 0, 6.22, .283);
-  island.add('drum', '#91d256', 0, -.16, 0, 5.85, .236);
-  island.add('drum', '#ffe1a4', 0, -.061, .32, 4.46, .064);
+  islandBase(island, 3.11, (x, z) => Math.abs(x) < 2.05 && z < 2.364);
+  island.add('soft', '#ffe1a4', 0, -.043, .01, 3.93, .052, 1.311);
   island.place(station(), -.528, -.014, -1.419, -.172, 1.686);
   island.place(market('#f55764'), -1.158, -.025, -.238, .144, 1.49);
   island.place(market(teal), 1.273, -.025, -.208, -.292, 1.52);
   // 风车磨坊和观景轮使用对局中的帆叶和转轮。
-  island.add('taper', cream, -2.08, .794, -.83, 1.067, 1.69);
-  for (let i = 0; i < 3; i++) island.add('drum', i === 1 ? teal : '#cd7445', -2.08, .226 + .665 * i, -.83, 1.11 - i * .122, .09);
-  island.add('cone', red, -2.08, 1.978, -.83, 1.114, .815);
-  island.add('round', gold, -2.08, 2.354, -.83, .16);
+  for (let i = 0; i < 6; i++) {
+    const w = .991 - i * .057;
+    island.add('soft', i === 3 ? teal : cream, -2.08, .091 + .275 * i, -.83, w, .275, w);
+  }
+  island.add('soft', '#ac5029', -2.08, 1.612, -.83, .911, .118, .911);
+  for (let i = 0; i < 3; i++) {
+    const w = 1.027 - i * .274;
+    island.add(i === 2 ? 'plate' : 'soft', red, -2.08, 1.756 + i * .196, -.83, w, .202, w);
+  }
+  island.add('peg', gold, -2.08, 2.327, -.83, .166, .175);
   island.add('soft', wood, -2.08, .234, -.332, .252, .562, .083);
   island.add('drum', wood, -2.08, 1.583, -.48, .129, .493, .129, Math.PI / 2);
   for (const side of [-1, 1]) {
@@ -78,8 +88,8 @@ function waterfront(): Models {
     for (let j = 0; j < 8; j++) island.flowers(side * (2.132 + j * .058), -.039, 1.594 - j * .193, j % 2 ? '#ff5358' : gold);
     for (let i = 0; i < 4; i++) {
       const z = .447 + .562 * i;
-      island.add('drum', wood, side * 2.056, .064, z, .121, .623);
-      island.add('drum', cream, side * 2.056, .332, z, .128, .066);
+      island.add('soft', wood, side * 2.056, .064, z, .121, .623, .121);
+      island.add('peg', cream, side * 2.056, .361, z, .141, .088);
     }
     island.add('box', wood, side * 2.056, .201, 1.291, .048, .065, 1.778);
   }
@@ -88,13 +98,12 @@ function waterfront(): Models {
     const width = 4.115 - Math.max(0, i - 7) * .279;
     island.add('soft', i % 2 ? '#d78654' : '#e39b64', 0, .003, z, width, .105, .204);
     for (const side of [-1,1]) {
-      island.add('drum', '#884b35', (width / 2 - .116) * side, .057, z, .035, .006);
-      island.add('round', '#c57349', (.27 + .063 * (i % 4)) * side, .055, z + side * .049, .31, .006, .013);
+      island.add('stud', '#bd663b', (width / 2 - .166) * side, .073, z, .106, .039);
     }
   }
   for (let i = -6; i <= 6; i++) {
     const a = i * .193;
-    island.add('leaf', i % 2 ? '#ad8a69' : '#e8b269', Math.sin(a) * 3.03, -.416, Math.cos(a) * 3.04, .32, .44, .346);
+    island.add('peg', i % 2 ? '#ad8a69' : '#e8b269', Math.sin(a) * 3.18, -.412, Math.cos(a) * 3.18, .254, .241, .25);
     if (Math.abs(i) < 4) island.flowers(Math.sin(a) * 2.67, -.04, Math.cos(a) * 2.66, i % 2 ? '#fc6263' : gold);
   }
   return island;
@@ -111,7 +120,7 @@ export function createWelcome(canvas: HTMLCanvasElement, lobby: boolean) {
   const scene = new Scene();
   scene.fog = new Fog('#d2f4fa', 12, 38);
   const shapes = primitives();
-  const material = new MeshLambertMaterial();
+  const material = plastic();
   const sun = new DirectionalLight('#fff0d3', 2.25);
   sun.position.set(-5, 9, 6);
   sun.castShadow = true;
@@ -122,6 +131,8 @@ export function createWelcome(canvas: HTMLCanvasElement, lobby: boolean) {
   sun.shadow.normalBias = .012;
   const seaView = sea(3.11);
   const display = new Group();
+  const visitors = garden(shapes, material, 3.11);
+  display.add(visitors.group);
   scene.add(sun, new HemisphereLight('#f7fdff', '#f6ceb9', 1.59), seaView.surface, display);
   display.add(horizon().group(shapes, material, false), waterfront().group(shapes, material));
   const rotor = sails().group(shapes, material, false);
@@ -166,7 +177,9 @@ export function createWelcome(canvas: HTMLCanvasElement, lobby: boolean) {
       blocks.add('soft', '#98553a', x, (y - .041) / 2, z, size * .914, y - .069, size * .843);
       blocks.add('soft', cream, x, y - .095, z, size * .961, .129, size * .881);
       blocks.add('soft', player.color, x, y - .033, z, size * .872, .066, size * .818);
-      blocks.add('rim', '#7e503c', x, y - .004, z, s * .553, .009);
+      for (const side of [-1, 1]) for (const end of [-1, 1]) {
+        blocks.add('stud', player.color, x + side * size * .377, y + .016, z + end * size * .35, size * .097, .039);
+      }
       if ('ready' in player) {
         const ready = player.ready && player.online;
         const front = z + size * .444;
@@ -227,6 +240,7 @@ export function createWelcome(canvas: HTMLCanvasElement, lobby: boolean) {
     camera.position.set(x, 2.982 + pointer * .078, 11.2);
     camera.lookAt(0, 1.51, 0);
     seaView.time.value = t;
+    visitors.paint(t);
     rotor.rotation.z = .517 - t * .726;
     ride.rotation.z = .2 * t;
     const side = lobby ? -1 : 1;
@@ -241,12 +255,14 @@ export function createWelcome(canvas: HTMLCanvasElement, lobby: boolean) {
       boat.position.set(side * [-4.614, 3.9, -7.044][i] + .922 * Math.cos(wave), .037 * Math.sin(2.36 * t + i), [1.224, 1.914, 4.319][i]);
       boat.rotation.set(.025 * Math.sin(t * 1.38), i ? .38 : -.46, .031 * Math.cos(t * 1.69 + i));
     });
-    figures.forEach(({ body, eyes, arrived }, index) => {
+    figures.forEach(({ body, eyes, hand, left, arrived }, index) => {
       const u = Math.min(1, Math.max(0, (now - arrived) / 420));
       const bounce = still ? 0 : 4 * u * (1 - u);
       body.rotation.z = Math.sin(2 * t + index) * (still ? 0 : .018) + bounce * .053;
       body.rotation.y = -pointer * .12;
-      body.scale.y = 1 + (still ? 0 : Math.sin(2.972 * t + index) * .014) + bounce * .085;
+      body.rotation.x = (still ? 0 : Math.sin(2.972 * t + index) * .019) - .11 * bounce;
+      hand.rotation.z = bounce * 1.96;
+      left.rotation.z = -.48 * bounce;
       eyes.scale.y = still ? 1 : Math.max(.105, Math.min(1, Math.abs((t + index * 1.713) % 4.5 - 2) * 10.314));
     });
     renderer.render(scene, camera);
