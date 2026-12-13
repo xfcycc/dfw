@@ -7,7 +7,9 @@ import type { ActivityKind, PublicPlayer, Tile } from '../../shared/types';
 import type { Ground, View } from './camera';
 import { createTownDie } from './dice';
 import { planThrow, type Toss } from './throw';
-import { type Construction, harbor, mascot, millHeight, Models, primitives, release, sails, wheel, wheelRim, wheelSite } from './models';
+import { type Construction, harbor, millHeight, Models, primitives, release, sails, wheel, wheelRim, wheelSite } from './models';
+import { mascot } from './figures';
+import type { TownSeat } from './figurePool';
 import { sea } from './sea';
 import { plastic } from './bricks';
 import { garden } from './garden';
@@ -15,8 +17,7 @@ import { tileLights, type TileLight } from './lights';
 import { drawingBuffer } from './pixels';
 import { createEffects, type TownFrame } from './effects';
 
-export interface Piece extends Ground {
-  player: PublicPlayer;
+export interface Piece extends Ground, TownSeat {
   tile: number;
   active: boolean;
   elevation: number;
@@ -37,11 +38,11 @@ export interface Site {
 
 /** 输入一格中心和停留人数，返回为棋子留出前排后的街景位置与比例。 */
 function lotPose({ x, z }: Ground, people = 0) {
-  return {
-    x: x + (people === 1 ? .218 : 0),
-    z: z - (!people ? 0 : people > 3 ? .317 : .218),
-    scale: !people ? 1 : people > 3 ? .34 : .624,
-  };
+  if (!people) return { x, z, scale: 1 };
+  if (people > 4) return { x, z: z - .356, scale: .268 };
+  if (people === 4) return { x, z: z - .346, scale: .288 };
+  if (people === 3) return { x, z: z - .317, scale: .34 };
+  return { x: x + (people === 1 ? .218 : 0), z: z - .218, scale: .624 };
 }
 
 /** 输入棋盘画布和镜头动画状态，返回场景更新、绘制和销毁方法。只接收公开的展示数据。 */
@@ -298,6 +299,7 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
   }
   let frame: TownFrame;
   let players: Piece[] = [];
+  let lean = 0;
   /** 输入帧时间，更新港湾、轮盘和船体的局部运动并绘制两层场景，无返回值。 */
   function paint(now: number): void {
     const t = reduced.matches ? 0 : now / 1000;
@@ -325,15 +327,14 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
         renderer.shadowMap.needsUpdate = true;
       }
     }
-    for (const { model: pawn, body, eyes, hand, left, waist } of pawns.values()) {
+    for (const [id, { model: pawn, body, animate, waist }] of pawns) {
       const jump = Math.max(0, Math.min(.46, pawn.position.y));
       const breathe = reduced.matches ? 0 : Math.sin(t * 3.7 + pawn.id) * .016;
-      body.rotation.set(breathe - jump * .26, 0, 0);
+      body.rotation.set(breathe - lean - jump * .26, 0, 0);
       body.position.y = waist;
-      hand.rotation.set(-jump * 1.77, 0, jump * .81);
-      left.rotation.set(jump * 1.77, 0, -jump * .81);
-      const blink = (t + pawn.id * .61) % 4.16;
-      eyes.scale.y = eyes.userData.asleep ? .13 : reduced.matches ? 1 : Math.max(.1, Math.min(1, Math.abs(blink - 2) * 10.5));
+      const busy = frame.journey?.actor === id || frame.action?.actor === id || frame.action?.effect.playerIds?.includes(id)
+        || frame.cash.some(change => change.playerId === id);
+      animate(reduced.matches ? 0 : now, jump, 0, busy && !reduced.matches, 0, lean);
     }
     if (effects.paint(now, frame, players, pawns, sites, centers, reduced.matches)) renderer.shadowMap.needsUpdate = true;
     // 地基被砸下时，棋托、角色、阴影和角扣一起下沉，离地中的角色不受地面起伏影响。
@@ -389,6 +390,8 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
     covered = obscured;
     lights?.show(marks);
     const { width, height, yaw, pitch, scale, x, z } = view;
+    // 街道纵深视角抬高时从腰部稍微仰起，露出胸前细节，棋托和双脚仍贴地。
+    lean = Math.max(0, pitch - .8) * .397;
     buffer.resize(width, height);
     camera.right = width / (2 * scale);
     camera.left = -camera.right;
@@ -404,13 +407,13 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
       if (!pieces.some(p => p.player.id === id)) { release(pawn.model); pawns.delete(id); }
     }
     for (const piece of pieces) {
-      const { id, color, avatarId } = piece.player;
+      const { id, color } = piece.player;
       let pawn = pawns.get(id)?.model;
       const pose = piece.player.skipTurns > 0 ? (piece.player.jailed ? 'jailed' : 'rest') : piece.player.blueBindTurns ? 'bound' : 'free';
-      const skin = color + avatarId + pose;
+      const skin = color + piece.figure.id + pose;
       if (!pawn || pawn.name !== skin) {
         if (pawn) release(pawn);
-        const figure = mascot(color, avatarId, shapes, material, pose);
+        const figure = mascot(color, piece.figure.id, shapes, material, pose);
         pawn = figure.model;
         pawn.name = skin;
         pawns.set(id, figure);
@@ -453,5 +456,7 @@ export function createTown(canvas: HTMLCanvasElement, cameraAnimating: () => boo
     renderer.dispose();
     renderer.forceContextLoss();
   }
-  return { update, draw, pick, dispose, planThrow };
+  /** 输入玩家 ID，返回头部轮廓，供头像和收支标记避开耳朵、帽尖和发髻。 */
+  function outline(id: string) { return pawns.get(id)?.outline; }
+  return { update, draw, pick, dispose, planThrow, outline };
 }

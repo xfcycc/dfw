@@ -4,6 +4,7 @@ import { AVATARS } from '../../shared/avatars';
 import { useGameStore } from '../stores/game';
 import CharacterPawn from './CharacterPawn.vue';
 
+defineProps<{ figureName?: string }>();
 type Category = 'all' | typeof AVATARS[number]['category'];
 const categoryLabels = { all: '全部', animal: '动物', anime: '动漫', game: '游戏', other: '其他' } satisfies Record<Category, string>;
 const category = ref<Category>('all');
@@ -14,6 +15,7 @@ async function select(avatarId: string): Promise<void> { await game.act({ type: 
 </script>
 <template>
   <div class="avatar-selection">
+    <p v-if="figureName" class="assigned-figure"><b>本局棋子 · {{ figureName }}</b>每局随机分配，换头像不影响棋子</p>
     <div class="tabs avatar-categories" role="group" aria-label="头像分类">
       <button v-for="(label, value) in categoryLabels" :key="value" type="button" :class="{ active: category === value }" :aria-pressed="category === value" @click="category = value">{{ label }}</button>
     </div>
@@ -36,6 +38,8 @@ async function select(avatarId: string): Promise<void> { await game.act({ type: 
   </div>
 </template>
 <style scoped>
+.assigned-figure { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; margin: 0 0 7px; color: #42617a; font-size: 12px; }
+.assigned-figure b { padding: 3px 8px; border-radius: 6px; color: #155f54; background: #d4f5e6; }
 .avatar-categories { margin: 0 0 8px; }
 .avatar-categories button { min-height: 32px; padding: 5px 2px; font-size: 12px; white-space: nowrap; }
 .avatar-categories button:not(.active) { color: #5f7052; }

@@ -2,7 +2,8 @@
 export const AVATARS = [
   { id: 'explorer', name: '阿洛', category: 'other' }, { id: 'robot', name: '波波', category: 'other' },
   { id: 'wizard', name: '露娜', category: 'other' }, { id: 'pirate', name: '杰克', category: 'other' },
-  { id: 'astronaut', name: '星野', category: 'other' }, { id: 'cat', name: '糯米', category: 'animal' },
+  { id: 'astronaut', name: '星野', category: 'other' }, { id: 'red_panda', name: '栗团', category: 'animal' },
+  { id: 'cat', name: '糯米', category: 'animal' },
   { id: 'orange_tabby', name: '橘宝', category: 'animal' }, { id: 'cow_cat', name: '奥利奥', category: 'animal' },
   { id: 'penguin', name: '啵啵', category: 'animal' }, { id: 'shiba', name: '豆柴', category: 'animal' },
   { id: 'owl', name: '咕咕', category: 'animal' }, { id: 'otter', name: '獭獭', category: 'animal' },

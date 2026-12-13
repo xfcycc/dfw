@@ -2,7 +2,8 @@ import { Euler, Vector3, type Material } from 'three';
 import type { BoardEffectTile } from '../../shared/types';
 import type { CashChange, TownAction } from '../composables/useGameEffects';
 import { arcHeight, type Ground } from './camera';
-import { roofs, storey, type mascot, type primitives } from './models';
+import { roofs, storey, type primitives } from './models';
+import type { mascot } from './figures';
 import type { Piece, Site } from './renderer';
 import { particles } from './particles';
 import { playSound } from '../audio';
@@ -451,14 +452,21 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
     ripple(center, tint, phase(t, .43, .87));
   }
 
+  /** 输入人偶、抬手进度和默认角度，糯米的空爪向前伸过脸颊，无返回值。 */
+  function raiseHand(pawn: Pawn, strength: number, angle: number): void {
+    pawn.hand.rotation.z = (pawn.hasWand ? 1.45 : angle) * strength;
+    if (pawn.hasWand) pawn.hand.position.z = .07 + .109 * strength;
+  }
+
   /** 输入人偶、冲击量和情绪，驱动腰轴和双肩，保持头身比例及底座位置，无返回值。 */
   function react(pawn: Pawn, strength: number, happy = false): void {
-    const { body, eyes, hand } = pawn;
+    const { body } = pawn;
     body.rotation.x = (happy ? -.19 : .39) * strength;
     body.rotation.z = .18 * strength;
-    pawn.left.rotation.z = (happy ? -1.15 : -.55) * strength;
-    if (happy) hand.rotation.z = strength * 1.84;
-    else eyes.scale.y *= 1 - Math.min(.92, Math.max(0, strength));
+    // 糯米握杖的爪子只向外轻摆，另一只爪在脸颊前挥动。
+    pawn.left.rotation.z = (pawn.hasWand ? -.235 : happy ? -1.15 : -.55) * strength;
+    if (happy) raiseHand(pawn, strength, 1.84);
+    else pawn.squint(strength);
   }
 
   /** 输入公开参与者与手牌来源，围绕实际棋子执行状态施加、卡背转移和解除。 */
@@ -516,7 +524,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       // 身体先被束紧，挣脱时锁环沿断口抛开，角色随之抬头。
       const split = ease(phase(t, .43, .86)), bound = (1 - split) * ease(phase(t, 0, .22));
       pawn.body.rotation.x += bound * .34;
-      pawn.eyes.scale.y *= 1 - bound * .93;
+      pawn.squint(bound);
       for (let i = 0; i < 12; i++) {
         const a = i * tau / 12, r = (.44 + split * .68) * size;
         add('band', i % 2 ? gold : ink, x + Math.cos(a) * r, h * (.51 + split * Math.sin(a * 4) * .41),
@@ -561,7 +569,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
         add('soft', pearl, px, y, z, .18 * k, .41 * k, .048 * k, -.51, t * 5, side * progress);
       }
       pawn.body.rotation.x += .34 * k;
-      pawn.eyes.scale.y *= 1 - k * .9;
+      pawn.squint(k);
     } else if (disabled) {
       if (kind === 'jail' || kind === 'seal' || mechanism === 'blueSilverBind' || mechanism === 'revealingSwords') {
         const prison = kind === 'jail', shade = prison ? ink : blue;
@@ -579,7 +587,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       } else if (kind === 'rest' && mechanism !== 'sap') {
         pawn.body.rotation.x += .34 * k;
         pawn.body.rotation.z += .24 * k;
-        pawn.eyes.scale.y *= 1 - k * .94;
+        pawn.squint(k);
         for (let i = 0; i < 4; i++) {
           const u = (i * .25 + t * 1.9) % 1;
           add('shell', sky, x + Math.sin(t * 8 + i) * .12 + u * .32, h * (.77 + u * .74), z + .16 * size,
@@ -599,7 +607,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
           add('spark', i % 2 ? pearl : gold, a, h + .16, b, .115 * k, .19 * k, .097 * k, 0, angle, t * 7);
         }
         pawn.body.rotation.z += k * .34;
-        pawn.eyes.scale.y *= 1 - k * .94;
+        pawn.squint(k);
         if (kind === 'slow') {
           for (const dir of [-1, 1]) add('cone', sky, x, h + .32 + dir * .103 * k, z, .22 * k, .225 * k, .22 * k, dir < 0 ? 0 : Math.PI);
           ring(start.set(x, h + .32, z), violet, k * .51, t * 7);
@@ -631,7 +639,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       const look = Math.atan2(aim.x - source.x, aim.z - source.z) - caster.model.rotation.y;
       if (source !== aim) caster.body.rotation.y = Math.max(-1.28, Math.min(1.28, Math.atan2(Math.sin(look), Math.cos(look)))) * windup;
       caster.body.rotation.x = .25 * windup * Math.sin(phase(t, 0, .39) * tau);
-      caster.hand.rotation.z = 1.86 * windup;
+      raiseHand(caster, windup, 1.86);
       if (effect.kind === 'steal' && targets.length) {
         const catchCard = Math.sin(phase(t, .68, .99) * Math.PI);
         react(caster, catchCard, true);
@@ -732,7 +740,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
       const px = x + slip * dx, pz = z + slip * dz;
       pawn.body.rotation.x = -.83 * strength;
       pawn.body.rotation.z = .28 * strength * Math.sin(now * .023);
-      pawn.eyes.scale.y *= 1 - .86 * strength;
+      pawn.squint(strength);
       pawn.hand.rotation.z = 2.2 * strength;
       for (let i = 0; i < 3; i++) {
         const angle = i * tau / 3 + now * .013;
@@ -813,7 +821,7 @@ export function createEffects(shapes: ReturnType<typeof primitives>, material: M
             elevation + (.055 * Math.sin(i + now * .014) - .085) * s, z - forwardZ * s * (.32 + i * .14), d, d * .65, d);
         }
       } else if (vehicle === 'copter') {
-        const y = elevation + size * (['wizard', 'bunny'].includes(p.player.avatarId ?? '') ? 1.37 : 1.14), a = now * .033;
+        const y = elevation + size * (pawn.height + .116), a = now * .033;
         add('drum', gold, x, y - .13 * s, z, .049 * s, .32 * s);
         add('soft', gold, x, y, z, 1.09 * s, .052 * s, .119 * s, 0, a);
         add('round', fire, x, y + .037 * s, z, .15 * s);

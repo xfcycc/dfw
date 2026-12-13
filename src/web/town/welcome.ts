@@ -2,15 +2,16 @@ import {
   DirectionalLight, Fog, Group, HemisphereLight, PCFSoftShadowMap,
   PerspectiveCamera, Scene, WebGLRenderer,
 } from 'three';
-import type { PublicPlayer } from '../../shared/types';
-import { dieModel, islandBase, market, mascot, Models, primitives, release, sails, station, wheel } from './models';
+import { FIGURES, type TownSeat } from './figurePool';
+import { dieModel, islandBase, market, Models, primitives, release, sails, station, wheel } from './models';
+import { mascot } from './figures';
 import { sea } from './sea';
 import { plastic } from './bricks';
 import { garden } from './garden';
 import { drawingBuffer } from './pixels';
 
 const cream = '#fff0d0', wood = '#a25533', gold = '#ffc12c', red = '#e44738', teal = '#138f95';
-const guests = [{ avatarId: 'explorer', color: red }, { avatarId: 'bunny', color: '#ad68c2' }];
+const guests = [{ figure: FIGURES[0], color: red }, { figure: FIGURES[1], color: teal }];
 
 /** 输入热气球的主色，返回拼色的层叠气囊、吊索和吊篮。 */
 function balloon(tint: string): Models {
@@ -153,35 +154,44 @@ export function createWelcome(canvas: HTMLCanvasElement, lobby: boolean) {
   let lineup = new Group();
   let figures: (ReturnType<typeof mascot> & { key: string; arrived: number })[] = [];
 
-  /** 输入公开席位，只让新入座、切换形象或改变准备状态的角色回应，底座保持落地。 */
-  function seat(players: PublicPlayer[], ownId?: string): void {
-    const next = lobby ? players.slice().sort((a,b) => Number(b.id === ownId) - Number(a.id === ownId)) : guests;
-    const keys = next.map(p => JSON.stringify([p.avatarId, p.color, 'ready' in p && p.ready && p.online]));
+  /** 输入公开席位和本机玩家 ID，同步人偶和准备标记，未变的席位复用原模型，无返回值。 */
+  function seat(seats: TownSeat[], ownId?: string): void {
+    const next = lobby ? seats.map(({ player, figure }) => ({
+      figure, color: player.color, own: player.id === ownId, ready: player.ready && player.online,
+    })).sort((a, b) => Number(b.own) - Number(a.own)) : guests;
+    const keys = next.map(p => JSON.stringify([p.figure.id, p.color, 'ready' in p && p.ready]));
     if (keys.length === figures.length && keys.every((key, i) => key === figures[i].key)) return;
     const now = performance.now();
-    release(lineup);
+    const previous = lineup;
     lineup = new Group();
     const blocks = new Models();
     const count = next.length;
     const size = !lobby || count < 3 ? 1.47 : count === 3 ? 1.26 : 1.013;
     figures = next.map((player, index) => {
-      const figure = mascot(player.color, player.avatarId, shapes, material, 'showcase');
+      const same = figures[index]?.key === keys[index];
+      const figure = same ? figures[index] : mascot(player.color, player.figure.id, shapes, material, 'showcase');
       const row = index >= 3;
       const columns = row ? count - 3 : Math.min(3, count);
       const col = index % 3;
       const order = col === 0 ? 0 : col === 1 ? 1 : -1;
-      const x = (columns === 2 ? (!lobby ? col : col - .5) : order * (row ? 1.145 : 1)) * size;
+      const x = (columns === 2 ? (!lobby ? col : (col - .5) * 1.1) : order * (row ? 1.235 : 1.059)) * size;
       const z = row ? .543 : index ? 1.391 : 1.662;
-      const y = row ? (columns !== 2 && !col ? 1.373 : 1.173) : index ? .277 : .37;
+      // 给前排最高的兔耳和帽尖留出空间。五人时后排两席等高，换角不带动旁边的展台。
+      const rear = columns === 2 ? 1.928 : col === 0 ? 2.028 : 1.728;
+      const y = row ? rear : index ? .277 : .37;
       const s = index === 0 ? size * (count > 3 ? 1.18 : 1.263) : size;
-      blocks.add('soft', '#98553a', x, (y - .041) / 2, z, size * .914, y - .069, size * .843);
+      const layers = row ? 6 : 1, layer = (y - .069) / layers;
+      for (let i = 0; i < layers; i++) {
+        const shade = row ? (i % 2 ? '#c88c55' : '#bb7c4c') : '#98553a';
+        blocks.add('soft', shade, x, .014 + (i + .5) * layer, z, size * .914, layer, size * .843);
+      }
       blocks.add('soft', cream, x, y - .095, z, size * .961, .129, size * .881);
       blocks.add('soft', player.color, x, y - .033, z, size * .872, .066, size * .818);
       for (const side of [-1, 1]) for (const end of [-1, 1]) {
         blocks.add('stud', player.color, x + side * size * .377, y + .016, z + end * size * .35, size * .097, .039);
       }
       if ('ready' in player) {
-        const ready = player.ready && player.online;
+        const ready = player.ready;
         const front = z + size * .444;
         blocks.add('drum', '#84472c', x, y - .1, front, .19, .051, .19, Math.PI / 2);
         blocks.add('drum', ready ? '#159673' : '#f0a331', x, y - .1, front + .024, .152, .033, .152, Math.PI / 2);
@@ -194,9 +204,11 @@ export function createWelcome(canvas: HTMLCanvasElement, lobby: boolean) {
       figure.model.scale.setScalar(s);
       figure.model.rotation.y = -.22 * x;
       lineup.add(figure.model);
-      const arrived = figures[index]?.key === keys[index] ? figures[index].arrived : now + (figures.length ? 0 : index * 68);
+      const arrived = same ? figures[index].arrived : now + (figures.length ? 0 : index * 68);
       return { ...figure, key: keys[index], arrived };
     });
+    // add 已把复用的人偶从旧组移出，此时只释放替换掉的模型和旧展台。
+    release(previous);
     if (!lobby || count === 1) {
       blocks.place(dieModel(), -1.403, .599, 1.234, .385, 1.087);
       for (let i = 0; i < 4; i++) {
@@ -255,15 +267,13 @@ export function createWelcome(canvas: HTMLCanvasElement, lobby: boolean) {
       boat.position.set(side * [-4.614, 3.9, -7.044][i] + .922 * Math.cos(wave), .037 * Math.sin(2.36 * t + i), [1.224, 1.914, 4.319][i]);
       boat.rotation.set(.025 * Math.sin(t * 1.38), i ? .38 : -.46, .031 * Math.cos(t * 1.69 + i));
     });
-    figures.forEach(({ body, eyes, hand, left, arrived }, index) => {
+    figures.forEach(({ body, animate, arrived }, index) => {
       const u = Math.min(1, Math.max(0, (now - arrived) / 420));
       const bounce = still ? 0 : 4 * u * (1 - u);
       body.rotation.z = Math.sin(2 * t + index) * (still ? 0 : .018) + bounce * .053;
       body.rotation.y = -pointer * .12;
       body.rotation.x = (still ? 0 : Math.sin(2.972 * t + index) * .019) - .11 * bounce;
-      hand.rotation.z = bounce * 1.96;
-      left.rotation.z = -.48 * bounce;
-      eyes.scale.y = still ? 1 : Math.max(.105, Math.min(1, Math.abs((t + index * 1.713) % 4.5 - 2) * 10.314));
+      animate(still ? 0 : now, 0, bounce, false, pointer);
     });
     renderer.render(scene, camera);
   }

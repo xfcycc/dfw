@@ -109,8 +109,8 @@ export const ITEMS: Record<ItemKind, { name: string; icon: string; description: 
   blast: { name: '爆破鬼才', icon: '💥', description: "指定1名玩家（可选自己）随机传送，结算落点，不发起点奖励。施术者随后照常掷骰。" },
   jail: { name: '谕示裁定', icon: '⚖️', description: "指定1名玩家入狱，可选自己；跳过下次个人行动，服刑期间不收租，可当场解控；对自己使用替代掷骰。" },
 };
-/** 输入地图种子，返回只用于地图配置的确定性随机数函数。 */
-function seededRandom(seed: string): () => number {
+/** 输入种子，返回独立的确定性随机数函数。地图和公仔各用自己的种子。 */
+export function seededRandom(seed: string): () => number {
   let value = 2166136261;
   for (const char of seed) value = Math.imul(value ^ char.charCodeAt(0), 16777619);
   return () => {
@@ -121,7 +121,7 @@ function seededRandom(seed: string): () => number {
   };
 }
 /** 输入列表和随机源，返回洗牌后的副本。 */
-function shuffle<T>(input: T[], random: () => number): T[] {
+export function shuffle<T>(input: readonly T[], random: () => number): T[] {
   const values = [...input];
   for (let i = values.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));

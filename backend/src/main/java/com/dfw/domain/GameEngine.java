@@ -54,7 +54,11 @@ public class GameEngine {
         Player player = new Player(); player.id = random.id(); player.name = name.strip().isEmpty() ? "玩家 " + (index + 1) : name.strip(); player.color = Rules.COLORS[index]; return player;
     }
     /** 输入房间号和首位玩家，返回大厅房间。 */
-    public Room createRoom(String code, Player player) { Room room = new Room(); room.code = code; room.hostId = player.id; room.players.add(player); room.economy = economyRules.snapshot(); return room; }
+    public Room createRoom(String code, Player player) {
+        Room room = new Room(); room.code = code; room.hostId = player.id; room.players.add(player);
+        room.economy = economyRules.snapshot(); room.figureDrawId = random.id();
+        return room;
+    }
     /** 输入房间，生成地图及顺序，初始化现金、手牌和开局保护，无返回值。 */
     private void start(Room room) {
         require(room.players.size() >= Rules.MIN_PLAYERS && room.players.size() <= Rules.MAX_PLAYERS, "需要 2～6 名玩家");
@@ -145,6 +149,7 @@ public class GameEngine {
             case "start" -> { require(room.hostId.equals(player.id) && room.status.equals("lobby"), "只有房主可开始游戏"); start(room); return; }
             case "newGame" -> {
                 require(room.hostId.equals(player.id) && room.status.equals("finished"), "只有房主可在结束后再开一局");
+                room.figureDrawId = random.id();
                 room.status = "lobby"; room.economy = economyRules.snapshot(); room.chanceEventDescriptions.clear(); room.board.clear(); room.gameId = null; room.turnOrder.clear(); room.turnIndex = 0; room.turnNumber = 0;
                 room.openingEndsAt = 0; room.startRewardCount = 0;
                 room.phase = "pre_roll"; room.pending = null; room.trade = null; room.winnerId = null; room.dice = null; room.motion = null; room.logs.clear(); room.activityRotation = null; room.activity = null;

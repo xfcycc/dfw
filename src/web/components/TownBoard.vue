@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'v
 import type { ActivityKind, MotionSegment, PublicPlayer, PublicRoomState, Tile } from '../../shared/types';
 import { boardDimensions, hasPropertyEffects, isKamui, landingRentFor, treasureReward } from '../../shared/rules';
 import { seatName } from '../town/labels';
+import { townSeats } from '../town/figurePool';
 import { arcHeight, project, seatOnTile, type Ground, type TileAnchor, type TownCamera } from '../town/camera';
 import type { CashChange, TownAction } from '../composables/useGameEffects';
 import type { createTown, Piece } from '../town/renderer';
@@ -106,15 +107,18 @@ watch(() => props.animated, (next, previous) => {
   /** 输入帧时间，按步长抛物线更新棋子和跟随镜头，无返回值。 */
   function tick(time: number): void {
     const t = Math.max(0, Math.min(1, (time - start) / props.stepMs));
-    transit.value = t < 1 ? { x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t } : undefined;
+    let lift = 0;
     if (vehicle.value) {
       const traveled = props.step - 1 + t;
       const before = props.transfers.includes(props.step - 1) ? t : traveled;
       const after = props.transfers.includes(props.step + 1) ? 1 - t : props.motion!.path.length - traveled;
       const rise = Math.min(1, 1.64 * Math.min(before, after));
-      const lift = vehicle.value === 'slide' ? .062 : vehicle.value === 'car' ? .18 : .44 + .045 * Math.sin(traveled * 2.7);
-      hop.value = rise * rise * (3 - 2 * rise) * lift;
+      const altitude = vehicle.value === 'slide' ? .062 : vehicle.value === 'car' ? .18 : .44 + .045 * Math.sin(traveled * 2.7);
+      hop.value = rise * rise * (3 - 2 * rise) * altitude;
+      // 跟随只看起降进度，避免旋翼轻微起伏和逐格跳跃把相机也带着上下晃。
+      if (altitude > .2) lift = Math.min(1, 2.6 * before, 1.64 * after);
     } else hop.value = 1.28 * t * (1 - t);
+    transit.value = t < 1 ? { x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t, lift } : undefined;
     if (t < 1) animation = requestAnimationFrame(tick);
   }
   tick(start);
@@ -232,9 +236,10 @@ function stance(id: number, player: PublicPlayer) {
   const index = group.indexOf(player);
   return index < 0 ? seatOnTile(group.length, group.length + 1) : seatOnTile(index, group.length);
 }
+const seats = computed(() => townSeats(props.room));
 const pieces = computed<Piece[]>(() => {
   const result: Piece[] = [];
-  for (const player of props.room.players) {
+  for (const { player, figure } of seats.value) {
     if (player.bankrupt) continue;
     const moving = props.animated?.id === player.id;
     const id = standingTile(player);
@@ -254,7 +259,7 @@ const pieces = computed<Piece[]>(() => {
     let elevation = moving ? hop.value : 0;
     const flight = airborne.value?.find(p => p.id === player.id);
     if (flight) {
-      result.push({ player, tile: id, active: player.id === props.actor, together, ...flight });
+      result.push({ player, figure, tile: id, active: player.id === props.actor, together, ...flight });
       continue;
     } else if (relocation.value?.effect.moves.some(move => move.playerId === player.id)) {
       const t = actionTime.value;
@@ -263,7 +268,7 @@ const pieces = computed<Piece[]>(() => {
       elevation = .7 * (1 - (1 - lift) ** 2);
       direction = arrived.value ? 1 : -1;
     }
-    result.push({ player, tile: id, size: foot.size, direction, active: player.id === props.actor, together,
+    result.push({ player, figure, tile: id, size: foot.size, direction, active: player.id === props.actor, together,
       x: point.x + foot.x, z: point.z + foot.z, elevation });
   }
   return result;
@@ -317,6 +322,7 @@ const layout = computed(() => {
   return { board: visibleBoard.value, points: props.points, colors: colors.value, activities: props.activities, residents: residents.value };
 });
 let rendered: typeof layout.value;
+// 等画布挂载后，在 Vue 排姓名牌前完成棋子装配。首帧和换装时就能读到实际宽度。
 watchEffect(() => {
   const next = layout.value;
   if (!next || !renderer) return;
@@ -328,7 +334,7 @@ watchEffect(() => {
     renderer.draw(view.value, pieces.value, lighting.value, !!props.covered, toss.value,
       { action: props.action, journey: journey.value, cash: props.money, changes: props.effects });
   } catch (error) { console.warn('立体小镇绘制失败', error); fallback(); }
-}, { flush: 'post' });
+});
 onBeforeUnmount(() => {
   props.camera.flying.value = undefined;
   toss.value = null;
@@ -359,6 +365,15 @@ const cells = computed(() => {
     return { ...pos, dx, dy, corner: !!(edgeX && edgeZ), labelY: clearance > 0 ? Math.min(dy, -clearance) : dy };
   });
 });
+/** 输入棋子，返回屏幕上的脚底、头顶和横向占用范围，供名牌、地名和收支标记避让。 */
+function silhouette(piece: Piece) {
+  const { pitch, scale } = view.value;
+  const foot = project(view.value, piece, piece.elevation);
+  const head = renderer?.outline(piece.player.id);
+  const size = piece.size * scale;
+  return { piece, ...foot, radius: size * (head?.half ?? .38),
+    top: foot.y - size * (.72 * Math.cos(pitch) + (head?.crown ?? .4)) };
+}
 /** 输入棋子、收支总行数和本行序号，返回绕开同格人物、地名和界面边缘的坐标。 */
 function badge(piece: Piece, rows = 0, line = 0) {
   const { scale, pitch, width, height } = view.value;
@@ -366,11 +381,7 @@ function badge(piece: Piece, rows = 0, line = 0) {
   const shared = piece.together > 1;
   // 同格头像按屏幕上棋子的左右顺序排成一行，整组避让。近竖直视角下也不会叠到另一名玩家脸上。
   const group = shared && (!compact.value || rows) ? pieces.value.filter(p => p.tile === piece.tile) : [piece];
-  const heads = group.map(p => {
-    const foot = project(view.value, p, p.elevation);
-    const hat = p.player.avatarId === 'wizard' || p.player.avatarId === 'bunny' ? .56 : .37;
-    return { piece: p, ...foot, top: foot.y - p.size * scale * (.67 * Math.cos(pitch) + hat) };
-  }).sort((a, b) => a.x - b.x);
+  const heads = group.map(silhouette).sort((a, b) => a.x - b.x);
   const first = heads[0], last = heads[heads.length - 1];
   const half = rows ? rows * 14.5 : shared ? Math.min(12, Math.max(7, scale * .09 + 2)) : Math.max(9, Math.min(19, scale * .19 + 2));
   const spacing = half * 2 + 4;
@@ -383,7 +394,7 @@ function badge(piece: Piece, rows = 0, line = 0) {
   const x = (first.x + last.x) / 2;
   const above = { x, y: Math.min(...heads.map(h => h.top)) - half - gap };
   const below = { x, y: Math.max(...heads.map(h => h.y)) + size * .29 * Math.sin(pitch) + half + gap };
-  const shift = Math.sign(dx || 1) * ((last.x - first.x) / 2 + size * .35 + w + gap);
+  const shift = Math.sign(dx || 1) * (Math.max(...heads.map(h => Math.abs(h.x - x) + h.radius)) + w + gap);
   const mid = (first.y + last.y) / 2 - .37 * size * Math.cos(pitch);
   const inner = { x: x - shift, y: mid }, outer = { x: x + shift, y: mid };
   // 优先放到路内。转弯时依次试探四个方位，避开相邻立牌、其他棋子和屏幕操作区。
@@ -397,7 +408,9 @@ function badge(piece: Piece, rows = 0, line = 0) {
     return !pieces.value.some(other => {
       if (other.tile === piece.tile) return false;
       const head = project(view.value, other, other.elevation + .64 * other.size);
-      return Math.abs(head.x - p.x) < w + .32 * other.size * scale && Math.abs(head.y - p.y) < half + .32 * other.size * scale;
+      const outline = renderer?.outline(other.player.id);
+      return Math.abs(head.x - p.x) < w + (outline?.half ?? .38) * other.size * scale
+        && Math.abs(head.y - p.y) < half + (outline?.crown ?? .4) * other.size * scale;
     });
   }) ?? (rows ? (above.y >= 39 + half ? above : below) : sides[0]);
   if (rows) {
@@ -532,8 +545,23 @@ const signs = computed(() => visibleBoard.value.map(tile => {
 }));
 // 极小全景按实际投影避让。保留格子的点击和读屏信息，只省略重叠的路牌。
 const hiddenSigns = computed(() => {
-  if (!miniature.value) return;
+  if (!miniature.value && !props.moving) return;
   const hidden = new Set<number>();
+  // 走格只让与公仔或头顶旋翼重叠的立牌暂时退场，保留道路两边的目的地提示。
+  if (props.moving) {
+    const actor = pieces.value.find(p => p.player.id === props.animated?.id);
+    if (actor) {
+      const head = silhouette(actor), scale = view.value.scale;
+      const blade = vehicle.value === 'copter' ? actor.size * scale : 0;
+      const width = Math.max(head.radius, blade * .55) + Math.min(52, scale * .46);
+      const pad = detail.value ? 24 : compact.value ? 9 : 15;
+      cells.value.forEach((cell, id) => {
+        const y = cell.y + cell.labelY;
+        if (Math.abs(cell.x + cell.dx - head.x) < width && y > head.top - pad - blade * .5 && y < head.y + pad) hidden.add(id);
+      });
+    }
+  }
+  if (!miniature.value) return hidden;
   const used: { x: number; y: number }[] = [];
   const priorities = signs.value.map(({ tile, trade }) => {
     const id = tile.id;
@@ -545,6 +573,7 @@ const hiddenSigns = computed(() => {
     return { id, priority };
   });
   for (const { id, priority } of priorities.sort((a, b) => b.priority - a.priority)) {
+    if (hidden.has(id)) continue;
     const cell = cells.value[id], x = cell.x + cell.dx, y = cell.y + cell.labelY;
     if (!priority || used.some(p => Math.abs(p.x - x) < 17 && Math.abs(p.y - y) < 14)) hidden.add(id);
     else used.push({ x, y });
@@ -758,6 +787,7 @@ function choose(event: MouseEvent, tile?: Tile): void {
       <strong :style="feedbackPosition(effect.tileId, 0, true)">{{ effect.label }}</strong>
     </div>
     <div v-for="piece in pieces" :key="piece.player.id" :data-player-id="piece.player.id" class="traveler"
+      :title="seatName(piece.player) + ' · 棋子 ' + piece.figure.name"
       :class="{ active: piece.active, shared: piece.together > 1, receipt: incomes.some(c => c.tileId === piece.tile),
         hopping: piece.elevation > 0 || moving && animated?.id === piece.player.id }" :style="badge(piece)">
       <CharacterPawn :avatar-id="piece.player.avatarId" :color="piece.player.color" variant="pawn" />

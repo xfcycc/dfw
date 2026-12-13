@@ -278,6 +278,8 @@ export interface PublicRoomState {
   mapSize?: MapSize;
   hostId: string;
   gameId: string | null;
+  /** 候场和开局共用的公仔抽签标识，旧存档可以缺省。 */
+  figureDrawId?: string | null;
   /** 快照生成时开场演出的剩余毫秒，旧对局缺省为零。 */
   openingRemainingMs?: number;
   players: PublicPlayer[];

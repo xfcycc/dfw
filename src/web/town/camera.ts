@@ -13,12 +13,12 @@ export interface View extends Ground {
 /** 输入同格序号与人数，返回棋托偏移及比例。特效、普通走格和换位使用相同的脚下坐标。 */
 export function seatOnTile(slot: number, count: number) {
   if (count === 1) return { size: .798, x: -.192, z: .105 };
-  // 四人采用错开的双排座，避免前排玩家正好挡住后排中间的脸。
-  if (count === 4) return { size: .478, x: (slot % 2 - .5) * .403 + (slot < 2 ? -.07 : .07), z: slot < 2 ? -.042 : .312 };
-  const cols = Math.min(3, count), row = Math.floor(slot / cols);
-  const column = slot % cols - (Math.min(cols, count - row * cols) - 1) / 2;
-  const z = count === 3 ? (column ? .163 : .293) : count === 2 ? .212 : -.046 + row * .368;
-  return { size: count === 2 ? .62 : count === 3 ? .49 : .427, x: column * (count === 2 ? .515 : count === 3 ? .334 : .312), z };
+  if (count === 2) return { size: .559, x: (slot - .5) * .56, z: .212 };
+  // 按最宽的双马尾和最高的兔耳留空。三人呈三角，四人两排，旋转时仍固定在格内。
+  if (count === 3) return { size: .435, x: slot === 2 ? 0 : (slot - .5) * .552, z: slot === 2 ? .322 : -.105 };
+  if (count === 4) return { size: .389, x: (slot % 2 - .5) * .53, z: slot < 2 ? -.198 : .355 };
+  const column = slot < 3 ? slot - 1 : slot - 3 - (count - 4) / 2;
+  return { size: .343, x: column * .346, z: slot < 3 ? -.104 : .365 };
 }
 
 /** 输入两处地面锚点与抛掷高度，返回飞行最高点相对连线的高度，供场景和跟拍共用。 */
@@ -146,7 +146,7 @@ export function useTownCamera(points: Ref<Ground[]>, actor: Ref<number>, follow:
     }
   }, { flush: 'sync' });
   const tracking = computed(() => pose.value.tracking);
-  const transit = shallowRef<Ground>();
+  const transit = shallowRef<Ground & { lift: number }>();
   const flying = shallowRef<Ground & { elevation: number }>();
   const inspection = shallowRef<{ id: number; width: number; height: number }>();
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -207,17 +207,23 @@ export function useTownCamera(points: Ref<Ground[]>, actor: Ref<number>, follow:
         const corner = points.value[0];
         const alongZ = Math.max(0, 1 + Math.abs(focus.x) + corner.x) * Math.cos(next.yaw) ** 4;
         const alongX = Math.max(0, 1 + Math.abs(focus.z) + corner.z) * Math.sin(next.yaw) ** 4;
-        // 方形棋托的前角比原来的圆托更靠外。只在顺着长街看时抬高，横看保持低机位。
+        // 只在顺着长街看时抬高，横看保持低机位。
         next.pitch += (1.22 - next.pitch) * Math.max(alongZ, alongX);
       }
       next.scale ||= Math.max(fitScale(next, points.value.length), Math.min(nearScale(next), next.width / 4.1, next.height / 2.85));
+      // 整段飞行只抬起一次镜头，给头饰和旋翼留出空间。矮屏放大到装不下时临时收小取景。
+      const lift = transit.value?.lift ?? 0;
+      const airborne = 1.76 * Math.cos(next.pitch) + .52 * Math.sin(next.pitch);
+      const limit = Math.max(1, (next.height - 82) / (airborne + .16));
+      next.scale -= Math.max(0, next.scale - limit) * lift;
       // 镜头向城内留出空间，拐弯时连续转向。
       const pull = Math.min(.26, Math.min(next.width, next.height) / (next.scale * points.value.length));
       next.x = focus.x * (1 - pull);
       next.z = focus.z * (1 - pull);
       // 矮屏的外侧路牌容易被左上读数或底部工具栏挡住。只平移取景，不动玩家的倍率。
       const y = project(next, focus).y;
-      const top = Math.min(next.height * .57, 78 + Math.cos(next.pitch) * next.scale);
+      const ground = Math.min(next.height * .57, 78 + Math.cos(next.pitch) * next.scale);
+      const top = ground + Math.max(0, 34 + airborne * next.scale - ground) * lift;
       const bottom = Math.max(next.height * .58, next.height - 83 - Math.sin(next.pitch) * next.scale);
       const offset = groundDelta(next, 0, y - Math.max(top, Math.min(bottom, y)));
       next.x += offset.x;

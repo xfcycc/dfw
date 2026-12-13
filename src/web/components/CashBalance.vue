@@ -35,29 +35,36 @@ function present(): void {
   const town = target.value?.closest('.town-session')?.querySelector('.town');
   const board = town ?? target.value?.closest('.board-container');
   const frameBox = town?.getBoundingClientRect();
-  const source = board?.querySelector<HTMLElement>(`[data-cash-tile="${change.tileId}"]`)?.getBoundingClientRect();
+  const tile = board?.querySelector<HTMLElement>(`[data-cash-tile="${change.tileId}"]`);
+  const source = tile?.getBoundingClientRect();
   const endX = destination.left + destination.width / 2;
   const endY = destination.top + destination.height / 2;
   const visible = source && source.bottom > (frameBox?.top ?? 0) && source.top < (frameBox?.bottom ?? window.innerHeight)
     && source.right > (frameBox?.left ?? 0) && source.left < (frameBox?.right ?? window.innerWidth);
   let x = Math.max(68, Math.min(window.innerWidth - 68, visible ? source.left + source.width / 2 : endX));
   let y = Math.max(40, Math.min(window.innerHeight - 40, visible ? source.top + source.height / 2 : endY + 100));
-  if (frameBox && visible) {
-    // 金额泡从地块更宽敞的一侧飞向钱包，避开正上方的头像。落地决策关闭时镜头也可能正在归位。
-    const side = x < frameBox.left + frameBox.width / 2 ? 1 : -1;
-    const inset = Math.min(72, frameBox.width / 4);
-    x = Math.max(frameBox.left + inset, Math.min(frameBox.right - inset, x + side * (inset + source.width * .55)));
-    y = Math.max(frameBox.top + 66, Math.min(frameBox.bottom - 52, y + 27));
+  const side = frameBox && x < frameBox.left + frameBox.width / 2 ? 1 : -1;
+  /** 输入棋盘与地块的实时投影，更新金额的起点和剩余位移，钱包位置固定，无返回值。 */
+  function besidePawn(box: DOMRect, cell: DOMRect): void {
+    const inset = Math.min(72, box.width / 4);
+    x = Math.max(box.left + inset, Math.min(box.right - inset, cell.left + cell.width / 2 + side * (inset + cell.width * .55)));
+    y = Math.max(box.top + 66, Math.min(box.bottom - 52, cell.top + cell.height / 2 + 27));
+    if (flight.value) Object.assign(flight.value, { x, y, dx: endX - x, dy: endY - y });
   }
   direction.value = change.amount > 0 ? 1 : -1;
   counting.value = false;
   flight.value = { key: ++sequence, amount: change.amount, town: !!town, x, y, dx: endX - x, dy: endY - y };
+  if (frameBox && visible) besidePawn(frameBox, source);
   const from = displayed.value;
   let started: number | undefined;
   /** 输入动画帧时间，飞行结束后平滑增减金额，结束时精确落到服务端余额，无返回值。 */
   function tick(now: number): void {
     started ??= now;
     const elapsed = now - started;
+    // 结算窗关闭后镜头仍在向公仔靠拢。到 cash-travel 的 38% 起飞帧前跟住原地块，同侧移动避免横穿脸部。
+    if (frameBox && visible && tile?.isConnected && elapsed < FLIGHT_MS * .38) {
+      besidePawn(frameBox, tile.getBoundingClientRect());
+    }
     if (elapsed >= FLIGHT_MS) {
       if (!counting.value) {
         flight.value = null; counting.value = true;

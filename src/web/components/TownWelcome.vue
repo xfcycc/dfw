@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { PublicPlayer } from '../../shared/types';
+import type { TownSeat } from '../town/figurePool';
 import type { createWelcome } from '../town/welcome';
 
-const props = defineProps<{ players?: PublicPlayer[]; meId?: string; paused?: boolean }>();
+const props = defineProps<{ seats?: TownSeat[]; meId?: string; paused?: boolean }>();
 const emit = defineEmits<{ unavailable: [] }>();
 const canvas = ref<HTMLCanvasElement>();
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 let stage: ReturnType<typeof createWelcome> | undefined;
 let size: ResizeObserver | undefined, visibility: IntersectionObserver | undefined;
-let frame = 0, last = 0, visible = true, disposed = false;
+let frame = 0, last = 0, disposed = false;
 
 /** 输入帧时间，只在画面可见且允许动态效果时继续请求绘制，无返回值。 */
 function draw(now: number): void {
-  if (!stage || document.hidden || !visible) return;
+  if (!stage || document.hidden) return;
   if (stage.sample(now) || now - last >= 1000 / 30 - 1 || !last) {
     stage.draw(now, motion.matches);
     last = now;
@@ -25,7 +25,10 @@ function draw(now: number): void {
 function refresh(): void {
   cancelAnimationFrame(frame);
   last = 0;
-  draw(performance.now());
+  // 滚动头像列表时，固定在窗口的舞台可能收到过期的离屏通知。
+  // 只在刷新时读取实际位置，手机向下滚出预览区仍会停帧。
+  const bounds = canvas.value?.getBoundingClientRect();
+  if (bounds && bounds.bottom > 0 && bounds.top < innerHeight) draw(performance.now());
 }
 
 /** 无入参，按实际画布尺寸恢复构图，无返回值。 */
@@ -37,7 +40,7 @@ function resize(): void {
 
 /** 无入参，同步本机视角下的公开席位并刷新角色，无返回值。 */
 function seat(): void {
-  stage?.seat(props.players ?? [], props.meId);
+  stage?.seat(props.seats ?? [], props.meId);
   refresh();
 }
 
@@ -46,21 +49,18 @@ function look(event: PointerEvent): void {
   if (event.pointerType === 'mouse' && !props.paused && !motion.matches) stage?.look(event.clientX / innerWidth);
 }
 
-watch(() => [props.players, props.meId], seat);
+watch(() => [props.seats, props.meId], seat);
 watch(() => props.paused, refresh);
 onMounted(async () => {
   try {
     const { createWelcome } = await import('../town/welcome');
     if (disposed || !canvas.value) return;
-    stage = createWelcome(canvas.value, !!props.players);
-    stage.seat(props.players ?? [], props.meId);
+    stage = createWelcome(canvas.value, !!props.seats);
+    stage.seat(props.seats ?? [], props.meId);
     resize();
     size = new ResizeObserver(resize);
     size.observe(canvas.value);
-    visibility = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      refresh();
-    });
+    visibility = new IntersectionObserver(refresh);
     visibility.observe(canvas.value);
     window.addEventListener('pointermove', look);
     document.addEventListener('visibilitychange', refresh);

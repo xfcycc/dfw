@@ -26,6 +26,7 @@ import TownDock from '../components/TownDock.vue';
 import TownBill from '../components/TownBill.vue';
 import TownWelcome from '../components/TownWelcome.vue';
 import { seatName } from '../town/labels';
+import { townSeats } from '../town/figurePool';
 import type { TileAnchor } from '../town/camera';
 import { useBoardView } from '../town/preference';
 import PanelFrame from '../components/PanelFrame.vue';
@@ -345,6 +346,8 @@ watch([town, boardAnimating, () => game.cardReveals.length, () => game.room?.gam
   townReplay.value = undefined;
 });
 const isLobby = computed(() => game.room?.status === 'lobby');
+const figureSeats = computed(() => town.value && game.room ? townSeats(game.room) : []);
+const myFigure = computed(() => figureSeats.value.find(seat => seat.player.id === game.me?.id)?.figure);
 const isSingleScreen = computed(() => isGameSession.value && !game.room?.recoveryPending);
 /** 输入房间缩放比例，同步传送到 body 的弹框尺寸，无返回值。 */
 watch(desktopScale, scale => document.body.style.setProperty('--room-scale', String(scale)), { immediate: true });
@@ -814,7 +817,7 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
       <div v-if="game.room.pausedReason" class="notice warning connection-notice">Ⅱ <PlayerText :text="game.room.pausedReason" />。对局已保存，恢复后继续当前步骤。</div>
       <RecoverySeats v-if="!spectator" />
       <section v-if="game.room.researchCandidates?.length" class="panel" aria-label="天才俱乐部公共研究"><h3>天才俱乐部 · 公共研究</h3><p class="muted">每人秘密投入0～2张手牌，或放弃；触发者额外＋1贡献。最高者胜，并列随机，仅胜者支付投入牌并自选1张UR。</p><div class="choice-card-grid"><ContentCard v-for="candidate in game.room.researchCandidates" :key="candidate.id" :content="candidate" compact thumbnail /></div></section>
-      <TownWelcome v-if="isLobby && town && !holidayTheme" class="harbor-lobby" :players="game.room.players" :me-id="game.me?.id" :paused="!!modal" @unavailable="townUnavailable" />
+      <TownWelcome v-if="isLobby && town && !holidayTheme" class="harbor-lobby" :seats="figureSeats" :me-id="game.me?.id" :paused="!!modal" @unavailable="townUnavailable" />
       <section v-if="isLobby" class="lobby-layout cottage-lobby" aria-label="房间大厅">
         <FitPanel class="lobby-fit" :disabled="mobileViewport">
         <div class="lobby-panel cottage-panel">
@@ -823,9 +826,16 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
             <span v-if="town && !spectator" class="lobby-status" :class="{ complete: allReady }" role="status">{{ lobbyStatus }}</span>
             <button class="button secondary small" @click="inviteFriends">邀请朋友</button></div>
           <div class="lobby-seats">
-            <div v-for="player in game.room.players" :key="player.id" class="lobby-seat" :class="{ 'is-me': player.id === game.me?.id, offline: !player.online }">
+            <div v-for="(player, index) in game.room.players" :key="player.id" class="lobby-seat" :class="{ 'is-me': player.id === game.me?.id, offline: !player.online }">
               <CharacterPawn :avatar-id="player.avatarId" :color="player.color" />
-              <div class="seat-identity"><strong :style="{ color: player.color }" :title="player.name">{{ town ? seatName(player) : player.name }}</strong><small>{{ player.botDifficulty ? `机器人 · ${botLevels.find(level => level.value === player.botDifficulty)?.label}` : player.id === game.room.hostId ? '房主' : player.id === game.me?.id ? '我' : '玩家' }}{{ player.id === game.room.hostId && player.id === game.me?.id ? ' · 我' : '' }}</small></div>
+              <div class="seat-identity">
+                <strong :style="{ color: player.color }" :title="player.name">{{ town ? seatName(player) : player.name }}</strong>
+                <small>
+                  <span v-if="player.botDifficulty">{{ town && mobileViewport ? BOT_DIFFICULTY_LABELS[player.botDifficulty] + ' AI' : '机器人 · ' + BOT_DIFFICULTY_LABELS[player.botDifficulty] }}</span>
+                  <span v-else>{{ player.id === game.room.hostId ? '房主' : player.id === game.me?.id ? '我' : '玩家' }}{{ player.id === game.room.hostId && player.id === game.me?.id ? ' · 我' : '' }}</span>
+                  <b v-if="town" :title="'本局棋子 · ' + figureSeats[index].figure.name">{{ figureSeats[index].figure.name }}</b>
+                </small>
+              </div>
               <span v-if="town && (!player.ready || !player.online)" class="seat-wait">{{ player.online ? '未准备' : '已离线' }}</span>
               <ReadyIcon v-else class="seat-ready" :ready="player.ready" :offline="!player.online" />
               <button v-if="game.isHost && (!player.online || player.botDifficulty) && player.id !== game.me?.id" class="seat-remove" :disabled="game.busy" :aria-label="`移出 ${player.name}`" @click="game.act({ type: 'removePlayer', playerId: player.id })">移出</button>
@@ -845,7 +855,7 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
           </div>
           <div class="lobby-toolbar"><div class="map-size-options" role="group" aria-label="地图大小"><button v-for="size in MAP_SIZES" :key="size.value" type="button" :class="{ selected: (game.room.mapSize ?? 'large') === size.value }" :aria-pressed="(game.room.mapSize ?? 'large') === size.value" :disabled="spectator || !game.isHost || !game.canAct" @click="changeMapSize(size.value)">{{ size.name }}<small>{{ mapLength(previewPlayers, size.value) }} 格</small></button></div><button v-if="game.me && !spectator" type="button" class="button secondary small lobby-rename" :disabled="!canRename" @click="openRename">改名</button></div>
           <div v-if="game.isHost && !spectator" class="lobby-bot-controls"><ThemedSelect v-model="botDifficulty" label="机器人难度" :options="botLevels" :disabled="!game.canAct" /><button class="button secondary small" :disabled="!game.canAct || game.room.players.length >= RULES.maxPlayers" @click="addBot">＋ 添加机器人</button></div>
-          <section v-if="game.me && !spectator" class="lobby-avatar-picker" aria-label="角色形象"><AvatarPicker /></section>
+          <section v-if="game.me && !spectator" class="lobby-avatar-picker" aria-label="角色形象"><AvatarPicker :figure-name="myFigure?.name" /></section>
           <div v-if="!spectator" class="lobby-controls"><div class="cottage-buttons"><button class="button" :class="game.me?.ready ? 'secondary' : 'primary'" :disabled="!game.canAct" @click="game.act({ type: 'ready', value: !game.me?.ready })">{{ game.me?.ready ? '取消准备' : '准备好了' }}</button><button v-if="game.isHost" class="button primary" :disabled="!game.canAct || !allReady" @click="game.act({ type: 'start' })">开始游戏</button></div></div>
           </div>
           <section class="lobby-chat" aria-label="房间聊天">
@@ -1086,7 +1096,7 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
     </Modal>
     <Modal panel-class="modern-modal game-tools-modal" v-if="isGameSession && modal === 'tools'" title="小镇工具箱" @close="modal = null">
       <div class="game-tools-grid">
-        <button v-if="game.me && !spectator" class="game-tool peach" @click="modal = 'avatar'"><span class="game-tool-icon" aria-hidden="true"><CharacterPawn :avatar-id="game.me.avatarId" :color="game.me.color" /></span><span>选择角色</span></button>
+        <button v-if="game.me && !spectator" class="game-tool peach" @click="modal = 'avatar'"><span class="game-tool-icon" aria-hidden="true"><CharacterPawn :avatar-id="game.me.avatarId" :color="game.me.color" /></span><span>{{ town ? '选择头像' : '选择角色' }}</span></button>
         <button v-if="game.me && !spectator" class="game-tool mint" :disabled="!canRename" @click="openRename"><span class="game-tool-icon" aria-hidden="true"><BrickIcon v-if="town" name="pencil" /><template v-else>✏️</template></span><span>修改昵称</span></button>
         <button class="game-tool mint" @click="modal = 'rules'"><span class="game-tool-icon" aria-hidden="true"><BrickIcon v-if="town" name="book" /><template v-else>📖</template></span><span>玩法说明</span></button>
         <button class="game-tool sky" @click="modal = null; spectator ? switchSpectatorView('landscape') : fullscreen()"><span class="game-tool-icon" aria-hidden="true"><BrickIcon v-if="town" name="expand" /><template v-else>⛶</template></span><span>{{ spectator ? '横屏模式' : '全屏模式' }}</span></button>
@@ -1114,7 +1124,7 @@ async function changeMapSize(mapSize: MapSize): Promise<void> { await game.act({
         <button v-if="returnToBill" type="button" class="button secondary bill-back" @click="closeFinance">返回付款</button>
       </template>
     </Modal>
-    <Modal panel-class="modern-modal" v-if="modal === 'avatar' && game.me && !spectator" title="选择角色形象" @close="modal = null"><AvatarPicker /></Modal>
+    <Modal panel-class="modern-modal" v-if="modal === 'avatar' && game.me && !spectator" :title="town ? '选择头像' : '选择角色形象'" @close="modal = null"><AvatarPicker :figure-name="myFigure?.name" /></Modal>
     <Modal panel-class="modern-modal nickname-modal" v-if="modal === 'rename' && game.me && !spectator" title="修改昵称" :close-disabled="game.busy" @close="modal = null">
       <form class="nickname-form" @submit.prevent="saveNickname">
         <div class="nickname-player">

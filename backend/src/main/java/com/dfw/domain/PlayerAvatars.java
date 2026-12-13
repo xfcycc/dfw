@@ -8,7 +8,8 @@ public final class PlayerAvatars {
     /** 内置形象及其名称，与前端 avatars.ts 保持一致。 */
     public static final Map<String, String> NAMES = Map.ofEntries(
         Map.entry("explorer", "阿洛"), Map.entry("robot", "波波"), Map.entry("wizard", "露娜"),
-        Map.entry("pirate", "杰克"), Map.entry("astronaut", "星野"), Map.entry("cat", "糯米"),
+        Map.entry("pirate", "杰克"), Map.entry("astronaut", "星野"), Map.entry("red_panda", "栗团"),
+        Map.entry("cat", "糯米"),
         Map.entry("orange_tabby", "橘宝"), Map.entry("cow_cat", "奥利奥"), Map.entry("penguin", "啵啵"),
         Map.entry("shiba", "豆柴"), Map.entry("owl", "咕咕"), Map.entry("otter", "獭獭"),
         Map.entry("british_shorthair", "阿灰"), Map.entry("frog", "呱呱"),

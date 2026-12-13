@@ -37,5 +37,8 @@ backend/target/
 !/src/web/assets/home-riverside-market.webp
 !/src/web/assets/supply-station.webp
 
+# 栗团的透明头像由棋盘公仔直接渲染。
+!/src/web/assets/red-panda.webp
+
 # 房产系列随前端分发。
 !/src/web/assets/properties/*.webp

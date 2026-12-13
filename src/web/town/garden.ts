@@ -54,7 +54,7 @@ function insect(kind: Bug, tint: number) {
   return { body, sides };
 }
 
-/** 输入共用材质、岛半径及花砖位置，返回同批次的小动物和时钟更新入口。不参与地图拾取。 */
+/** 输入共用几何与材质、岛半径及花砖位置，返回同批次的昆虫和动画入口。不参与地图拾取。 */
 export function garden(shapes: ReturnType<typeof primitives>, material: Material, radius: number, flowers?: Ground[]) {
   const models = new Models(), hinge = new Matrix4(), footprint = new Vector3();
   const motions: ((time: number, step: number) => void)[] = [];
@@ -110,21 +110,16 @@ export function garden(shapes: ReturnType<typeof primitives>, material: Material
   }
   if (flowers) {
     const s = Math.min(.428, radius * .129);
-    const n = Math.min(flowers.length, Math.ceil(radius * .82));
+    const n = Math.min(flowers.length, radius < 3.4 ? 1 : 2);
     for (let i = 0; i < n; i++) {
       const flower = flowers[Math.floor(i * flowers.length / n)];
-      const kind = i % 3 === 2 ? 'bee' : 'butterfly';
-      add(kind, flower.x, flower.z, grassY + s * .195, s, s * 1.36, s * 1.03);
+      add('butterfly', flower.x, flower.z, grassY + s * .195, s, s * 1.36, s * 1.03);
     }
     add('ladybird', radius * .173, radius * .122, grassY + .004, s * .77, s * .64, 0);
-    // 环路内侧的水道也有访客，跟随棋子时能从近处看见，始终与路面留出距离。
-    for (let i = 0; i < 4; i++) {
-      const side = i < 2 ? 1 : -1, edge = side * (radius + .438), along = radius * .43 * side;
-      add(i % 2 ? 'bee' : 'butterfly', i % 2 ? along : edge, i % 2 ? edge : -along, .175, .239, .343, .292);
-    }
+    add('bee', radius + .438, -radius * .43, .175, .239, .343, .292);
+    add('butterfly', -radius - .438, radius * .43, .175, .239, .343, .292);
   } else {
     add('butterfly', -2.17, 1.82, .227, .411, .448, 1.08);
-    add('butterfly', 2.24, 1.826, .249, .362, .32, 1.19);
     add('bee', 1.06, 2.371, .231, .308, .242, .266);
     add('ladybird', -.7, 2.23, .058, .35, .207, 0);
   }
@@ -135,8 +130,10 @@ export function garden(shapes: ReturnType<typeof primitives>, material: Material
   shadows.frustumCulled = false;
   shadows.addEventListener('dispose', () => shade.dispose());
   group.add(shadows);
-  /** 输入秒数与投掷状态，沿用宿主场景刷新节拍。骰子飞入时向草地外侧散开，停稳后缓慢返回。 */
+  /** 输入秒数与投掷状态，投掷前让出草地，停稳后缓慢返回，无返回值。 */
   function paint(time: number, rolling = false): void {
+    // 跟随镜头和卡牌可能连续要求重绘，平时环境层最多每秒更新约 30 次。
+    if (time && last && time - last < .032 && !rolling && !alert) return;
     const step = Math.max(0, Math.min(.1, time - last));
     alert = !time ? 0 : rolling ? Math.min(1, alert + step * 2.46) : Math.max(0, alert - step * .78);
     shadows.count = 0;
